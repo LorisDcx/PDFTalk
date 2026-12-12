@@ -38,6 +38,10 @@ export default function SignupClient() {
   const { t, language } = useLanguage()
   const copy = getAuthCopy(language)
   const supabase = createClient()
+  const placement = searchParams.get('placement')
+  const source = searchParams.get('from') === 'quizlet-guide' ? 'quizlet-guide' : 'web'
+  const attribution = source === 'quizlet-guide' && placement && ['intro', 'demo', 'end'].includes(placement)
+    ? { source, placement } : { source }
   const isDemo = searchParams.get('demo') === 'true'
 
   useEffect(() => {
@@ -66,7 +70,7 @@ export default function SignupClient() {
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/auth/callback`,
-          data: { name, onboarding_pending: true },
+          data: { name, onboarding_pending: true, signup_source: source, signup_placement: attribution.placement, signup_with_pdf: !!pendingDoc },
         },
       }))
 
@@ -82,7 +86,7 @@ export default function SignupClient() {
         void Promise.resolve(supabase.from('analytics_events').insert({
           user_id: authData.user.id,
           event_type: 'signup',
-          event_data: { source: 'web' },
+          event_data: { ...attribution, with_pdf: !!pendingDoc },
         })).catch(error => console.error('Failed to record signup:', error))
       }
 

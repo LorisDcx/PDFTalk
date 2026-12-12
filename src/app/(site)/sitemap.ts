@@ -25,7 +25,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/flashcards-landing', '/quiz', '/pdf', '/resume', '/humanizer',
     '/planificateur-revisions', '/calculateur-moyenne',
     '/contact', '/privacy', '/terms',
-    '/blog/how-to-turn-pdf-into-flashcards', '/compare/quizlet-alternative',
+    '/blog/best-quizlet-alternatives-2025', '/blog/how-to-turn-pdf-into-flashcards', '/compare/quizlet-alternative',
     '/use-cases/language-learning', '/use-cases/law-students',
   ]
 
