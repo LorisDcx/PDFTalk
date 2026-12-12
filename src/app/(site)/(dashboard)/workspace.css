@@ -137,3 +137,63 @@
 @container (min-width: 660px) {
   .cd-learning-fields { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 }
+
+/* A course uses the available space. The PDF workspace can be narrower
+   than the viewport, so column decisions follow the actual reader width. */
+.cd-learn { width: min(100%, 1088px); }
+.cd-learn:has([data-active]) { width: 100%; padding: 18px clamp(16px,2vw,40px) 96px; }
+.cd-plan-title { align-items: center; row-gap: 0; }
+.cd-plan-title h1 { flex-basis: 430px; font-family: var(--cd-serif); font-weight: 500; font-size: clamp(1.6rem,2.2vw,2.25rem); line-height: 1.14; }
+.learning-program { position: static; padding: 0; border: 0; }
+.learning-program > :is(h3,p,[role=progressbar]) { display: none; }
+.learning-program-toggle { background-color: var(--cd-surface); }
+.learning-lesson { padding: clamp(18px,2.6cqw,52px); }
+.learning-lesson header h3 { font-family: var(--cd-serif); font-size: clamp(1.7rem,2.4cqw,2.6rem); font-weight: 500; line-height: 1.18; letter-spacing: -.025em; }
+.cd-lesson-text .study-chat-answer { font-size: clamp(1.05rem,1.3cqw,1.16rem); line-height: 1.83; overflow-wrap: anywhere; }
+.cd-lesson-text .study-chat-answer :is(h2,h3,h4) { font-size: 1.23em; line-height: 1.35; margin: 1.5em 0 .6em; }
+.cd-lesson-text .study-chat-answer :is(p,ul,ol) { margin-block: .9em; line-height: inherit; }
+.cd-lesson-text .study-chat-answer > :first-child { margin-top: 0; }
+.cd-tutor { display: flex; flex-direction: column; min-width: 0; gap: 16px; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.cd-tutor .study-chat-answer { line-height: 1.65; }
+.cd-tutor .cd-thread { min-height: 130px; overscroll-behavior: contain; border-block: 1px solid var(--cd-line); padding-block: 12px; }
+.cd-tutor > form { flex: none; }
+.cd-tutor .cd-action { height: auto; padding-inline: 12px; white-space: nowrap; }
+.cd-tutor-trigger.cd-action { flex-shrink: 0; min-height: 50px; }
+@container learning (max-width: 819px) {
+  .learning-grid[data-lesson] .learning-program { position: sticky; top: calc(4.5rem + 1px); z-index: 20; max-height: 55dvh; overflow-y: auto; padding-block: 6px; }
+  .learning-grid[data-lesson] .learning-lesson { scroll-margin-top: 144px; }
+  .learning-program-toggle { font-size: .9rem; }
+}
+.cd-tutor-dialog[role=dialog] { top:auto; bottom:0; transform:translateX(-50%); background:white; padding:20px 16px max(16px,env(safe-area-inset-bottom)); border-radius:22px 22px 0 0; animation:none; }
+.cd-tutor-dialog .cd-tutor { max-height: 78dvh; }
+.cd-tutor-dialog .cd-tutor header { padding-inline-end: 32px; }
+.cd-tutor-dialog > button:last-child { min-height:44px; min-width:44px; top:8px; right:8px; display:grid; place-items:center; }
+@container learning (min-width: 820px) {
+  .learning-grid[data-lesson] { grid-template-columns: minmax(0,1fr) clamp(300px,32cqw,388px); }
+  .learning-tutor { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 88px; }
+  .learning-tutor .cd-tutor { background: white; border: 1px solid var(--cd-line); border-radius: var(--cd-radius-panel); padding: 20px; max-height: calc(100dvh - 106px); }
+  .learning-grid:not([data-lesson]) { grid-template-columns: minmax(220px,25%) minmax(0,1fr); }
+  .learning-grid:not([data-lesson]) .learning-program-toggle { display:none; }
+  .learning-grid:not([data-lesson]) .learning-program-list { display:block; }
+}
+@container learning (min-width: 1130px) {
+  .learning-grid[data-lesson] { grid-template-columns: clamp(195px,16.5cqw,280px) minmax(0,1fr) clamp(320px,25.5cqw,420px); }
+  .learning-program { position:sticky; top:88px; max-height:calc(100dvh - 106px); overflow-y:auto; padding: 12px 0; }
+  .learning-program > :is(h3,p,[role=progressbar]),.learning-program-list { display:block; }
+  .learning-program-toggle { display:none; }
+  .learning-tutor { grid-column: 3; grid-row: 1; }
+  .learning-program-list button[aria-current] { border-color:transparent; color: var(--cd-brand-hover); background:var(--cd-wash); }
+}
+@media (max-width: 620px) {
+  .cd-learn:has([data-active]) { padding-inline: 12px; }
+  .cd-plan-title { gap: 8px; }
+  .cd-plan-actions { gap:4px; }
+  .cd-plan-actions button { padding-inline:8px; font-size:.84rem; }
+  .cd-plan-actions button:first-child svg { display:none; }
+  .cd-plan-title > details { margin-top:-8px; }
+  .cd-tutor-trigger.cd-action { padding-inline: 14px; }
+  .cd-audio h4 { width: 100%; }
+  .cd-audio { padding: 8px 12px; }
+  .cd-audio select, .cd-audio button { font-size:.84rem; padding-inline: 8px; }
+  .cd-plan-actions { order:-1; }
+}

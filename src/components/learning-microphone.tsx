@@ -27,10 +27,11 @@ export function LearningMicrophone({ copy, disabled, onText, onUsage, onBusy }: 
   const stopTracks = (value: Capture) => { value.node.port.onmessage = null; value.source.disconnect(); value.node.disconnect(); value.stream.getTracks().forEach(track => track.stop()); void value.context.close() }
   useEffect(() => { alive.current = true; return () => {
     alive.current = false
+    onBusy(false)
     if (timer.current) clearInterval(timer.current)
     controller.current?.abort()
     if (capture.current) stopTracks(capture.current)
-  } }, [])
+  } }, [onBusy])
 
   const finish = async (cancel = false) => {
     const value = capture.current
@@ -61,6 +62,7 @@ export function LearningMicrophone({ copy, disabled, onText, onUsage, onBusy }: 
   const start = async () => {
     if (busy.current || disabled) return
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') { setError(copy.micUnsupported); return }
+    window.dispatchEvent(new Event('cramdesk-stop-reading'))
     busy.current = true
     onBusy(true)
     setState('permission'); setError(null); setSeconds(0)
@@ -100,7 +102,6 @@ export function LearningMicrophone({ copy, disabled, onText, onUsage, onBusy }: 
     }
   }
   return <div className="space-y-2">
-    <details className="text-sm text-[var(--cd-muted)]"><summary className="flex min-h-11 cursor-pointer items-center">{copy.micDetails}</summary><p className="pb-3 text-base leading-7">{copy.micHint}</p></details>
     <div className="flex flex-wrap gap-3">
       {state === 'recording' ? <>
         <Button type="button" variant="outline" onClick={() => void finish()} className="min-h-11 h-auto gap-2 whitespace-normal"><Square className="size-4 shrink-0" />{copy.micStop} · {seconds} / 60 s</Button>

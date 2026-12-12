@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { courseKey, listCourses } from '../src/lib/learning-history.ts'
 import * as learning from '../src/lib/learning.ts'
 import * as formatting from '../src/lib/chat-answer-format.ts'
 import * as retrieval from '../src/lib/document-retrieval.ts'
@@ -30,6 +31,18 @@ assert.equal(learning.learningSessionSchema.safeParse({ ...session, activeStep: 
 assert.equal(learning.learningSessionSchema.safeParse({ ...session, lessons: { 7: lesson } }).success, false)
 assert.equal(learning.learningSessionSchema.safeParse({ ...session, completed: [0, 0] }).success, false)
 assert.equal(learning.learningSessionSchema.safeParse({ ...session, activeStep: 1 }).success, false)
+const historyKey = courseKey('one', null, 'en')
+const saved = new Map([
+  [historyKey, JSON.stringify(session)],
+  [historyKey + ':bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb', JSON.stringify({ ...session, updated: 42 })],
+  [courseKey('two', null, 'en'), JSON.stringify(session)],
+  [courseKey('one', null, 'fr'), JSON.stringify(session)],
+  [courseKey('one', 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', 'en'), 'bad data'],
+])
+const library = listCourses({ length: saved.size, key: i => [...saved.keys()][i], getItem: key => saved.get(key) }, 'one', 'en')
+assert.equal(library.failed, true)
+assert.deepEqual(library.courses.map(course => course.updated), [42, 0])
+assert.equal(library.courses[1].key, historyKey)
 const notesOnlyDatabase = { from(table) {
   const builder = { select: () => builder, eq: () => builder, single: async () => ({ data: table === 'users' ? { subscription_status: 'active' } : table === 'documents' ? { id: 'document' } : { source_text: null, easy_reading: 'Previously generated notes', summary: [] }, error: null }) }
   return builder
@@ -51,7 +64,8 @@ const modules = {
   '@/lib/learning-cost': costs,
   '@/lib/course-question-quality': quality,
   '@/lib/chat-tutor': tutor,
-  '@/lib/learning-coaching': { reserveIncludedCoaching: async () => ({ code: coachingCode, limit: 20, remaining: coachingCode ? 0 : 19, resetAt: '2026-10-03T00:00:00.000Z' }) },
+  '@/lib/learning-speech': { speechModel: 'gpt-realtime-2.1-mini', speakLesson: async () => { speechCalls++; return speechEmpty ? new Uint8Array() : new Uint8Array([1, 2, 3]) } },
+  '@/lib/learning-coaching': { reserveDictation: async () => ({ code: coachingCode }), reserveIncludedCoaching: async () => ({ code: coachingCode, limit: 20, remaining: coachingCode ? 0 : 19, resetAt: '2026-10-03T00:00:00.000Z' }) },
   '@/lib/learning-voice': voice,
   '@/lib/learning-access': {
     checkLearningAccess: async pages => { assert.ok(Object.values(costs.learningCost).includes(pages)); return denied ? { response: Response.json({ code: denied }, { status: 403 }) } : { ...access, pages } },
@@ -64,7 +78,7 @@ const modules = {
   '@/lib/openai': {
     createTextCompletion: async task => { assert.ok(['learningPlan', 'learningLesson', 'learningCoach', 'exercise'].includes(task)); modelCalls++; return { choices: [{ message: { content: JSON.stringify(modelResult) } }] } },
     openai: {
-    audio: { speech: { create: async () => { speechCalls++; return new Response(speechEmpty ? new Uint8Array() : new Uint8Array([1, 2, 3])) } }, transcriptions: { create: async input => { assert.equal(input.model, 'gpt-transcribe'); transcriptionCalls++; return { text: transcript } } } },
+    audio: { transcriptions: { create: async input => { assert.equal(input.model, 'gpt-transcribe'); transcriptionCalls++; return { text: transcript } } } },
   } },
 }
 const require = createRequire(import.meta.url)
@@ -137,7 +151,7 @@ assert.equal((await SPEECH(request({ text: 'Read me', voice: 'invalid', language
 assert.equal(speechCalls, 0)
 const audio = await SPEECH(request({ text: lesson.narration, voice: 'marin', language: 'en' }))
 assert.equal(audio.status, 200)
-assert.equal(audio.headers.get('Content-Type'), 'audio/mpeg')
+assert.equal(audio.headers.get('Content-Type'), 'audio/wav')
 assert.equal(audio.headers.get('X-Pages-Used'), String(costs.learningCost.speech))
 assert.equal((await audio.arrayBuffer()).byteLength, 3)
 speechEmpty = true
@@ -159,6 +173,12 @@ denied = 'quota_exceeded'
 assert.equal((await TRANSCRIBE(voiceRequest())).status, 403)
 assert.equal(transcriptionCalls, 0)
 denied = null
+assert.equal(costs.learningCost.transcription, 0)
+assert.equal(costs.learningCost.plan + costs.learningCost.lesson, 4)
+coachingCode = 'dictation_daily_limit'
+assert.equal((await TRANSCRIBE(voiceRequest())).status, 429)
+assert.equal(transcriptionCalls, 0)
+coachingCode = null
 const transcribed = await (await TRANSCRIBE(voiceRequest())).json()
 assert.equal(transcribed.text, transcript)
 assert.equal(transcribed.pagesUsed, costs.learningCost.transcription)
@@ -167,7 +187,7 @@ const chargesBeforeSilence = charges
 assert.equal((await TRANSCRIBE(voiceRequest())).status, 422)
 assert.equal(charges, chargesBeforeSilence)
 transcript = 'Question'
-chargeFailure = 'usage_charge_failed'
+coachingCode = 'service_unavailable'
 assert.equal((await TRANSCRIBE(voiceRequest())).status, 503)
 let checkedPages = 0, chargedPages = 0
 modules['@/lib/supabase/server'] = { createServerClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'learner' } } }) } }) }

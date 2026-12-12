@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button'
 import { spokenText } from '@/lib/learning-voice'
 import type { LearningCopy } from '@/lib/learning-copy'
 
-export function LearningReader({ text, language, copy }: { text: string; language: string; copy: LearningCopy }) {
+export function LearningReader({ text, language, copy, autoPlay = false }: { text: string; language: string; copy: LearningCopy; autoPlay?: boolean }) {
+  const playButton = useRef<HTMLButtonElement>(null)
   const [reading, setReading] = useState(false)
   const [paused, setPaused] = useState(false)
   const [error, setError] = useState(false)
@@ -33,10 +34,14 @@ export function LearningReader({ text, language, copy }: { text: string; languag
     }
     speak(0)
   }
+  useEffect(() => {
+    if (!autoPlay) return
+    const frame = requestAnimationFrame(() => playButton.current?.click())
+    return () => cancelAnimationFrame(frame)
+  }, [autoPlay])
   return <div className="space-y-2">
-    <p className="text-base text-[var(--cd-muted)]">{copy.browserHint}</p>
     <div className="flex flex-wrap gap-3">
-      {!reading ? <Button type="button" variant="outline" onClick={start} className="min-h-11 h-auto whitespace-normal">{copy.browserRead}</Button> : <>
+      {!reading ? <Button ref={playButton} type="button" title={copy.browserHint} variant="outline" onClick={start} className="min-h-11 h-auto whitespace-normal">{copy.browserRead}</Button> : <>
         <Button type="button" variant="outline" className="min-h-11" onClick={() => { if (paused) window.speechSynthesis.resume(); else window.speechSynthesis.pause(); setPaused(!paused) }}>{paused ? copy.resume : copy.pause}</Button>
         <Button type="button" variant="ghost" className="min-h-11" onClick={stop}>{copy.stop}</Button>
       </>}

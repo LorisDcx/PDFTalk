@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
-import { openai } from '@/lib/openai'
+import { speakLesson, speechModel } from '@/lib/learning-speech'
 import { checkLearningAccess, chargeLearningGeneration } from '@/lib/learning-access'
 import { studyLanguageNames } from '@/lib/study-language'
 import { learningCost } from '@/lib/learning-cost'
@@ -22,16 +22,12 @@ export async function POST(request: NextRequest) {
     const access = await checkLearningAccess(learningCost.speech)
     if (access.response) return access.response
     const { text, voice, language } = parsed.data
-    const speech = await openai.audio.speech.create({
-      model: process.env.LEARNING_SPEECH_MODEL || 'gpt-4o-mini-tts', voice, input: text, response_format: 'mp3',
-      instructions: `Speak in ${studyLanguageNames[language]} as a calm, clear teacher. Read at a measured pace with short pauses between ideas. Read exactly the supplied text.`,
-    }, { timeout: 50000, maxRetries: 0, signal: request.signal })
-    const buffer = await speech.arrayBuffer()
+    const buffer = await speakLesson(text, voice, studyLanguageNames[language], request.signal)
     if (!buffer.byteLength) throw new Error('Empty audio')
-    console.info('learning_usage', { userId: access.user.id, action: 'speech', model: process.env.LEARNING_SPEECH_MODEL || 'gpt-4o-mini-tts', characters: text.length, audioBytes: buffer.byteLength, quotaPages: learningCost.speech })
+    console.info('learning_usage', { userId: access.user.id, action: 'speech', model: speechModel, characters: text.length, audioBytes: buffer.byteLength, quotaPages: learningCost.speech })
     const failure = await chargeLearningGeneration(access)
     if (failure) return failure
-    return new Response(buffer, { headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'X-Pages-Used': String(learningCost.speech) } })
+    return new Response(buffer, { headers: { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store', 'X-Pages-Used': String(learningCost.speech) } })
   } catch (error) {
     console.error('Learning speech failed:', error instanceof Error ? error.message : 'Unknown error')
     return NextResponse.json({ code: 'speech_unavailable' }, { status: 502 })

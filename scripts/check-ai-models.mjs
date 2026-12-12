@@ -5,6 +5,7 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import OpenAI from 'openai'
 import nextEnv from '@next/env'
+import { speechModel } from '../src/lib/learning-speech.ts'
 import * as policy from '../src/lib/ai-models.ts'
 import * as retrieval from '../src/lib/document-retrieval.ts'
 import * as quality from '../src/lib/course-question-quality.ts'
@@ -13,7 +14,7 @@ import { buildTutorPrompt, selectTutorProfile } from '../src/lib/chat-tutor.ts'
 
 nextEnv.loadEnvConfig(process.cwd())
 const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, maxRetries: 0, timeout: 60000 })
-const expected = [...Object.values(policy.AI_MODELS), process.env.LEARNING_SPEECH_MODEL || 'gpt-4o-mini-tts', process.env.LEARNING_TRANSCRIPTION_MODEL || 'gpt-transcribe']
+const expected = [...Object.values(policy.AI_MODELS), speechModel, process.env.LEARNING_TRANSCRIPTION_MODEL || 'gpt-transcribe']
 const report = { checkedAt: new Date().toISOString(), provider: 'OpenAI', access: [], checks: [], estimatedStandardUncachedUsd: 0 }
 try {
   const list = await client.models.list()

@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useDeferredValue, useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, FileText, Loader2, Search, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
@@ -101,7 +102,9 @@ export default function DocumentsPage() {
     <div className="cd-page">
       <div>
         <header className="cd-page-heading">
-          <h1 className="cd-title">{t('myDocuments')}</h1>
+          <div className="flex flex-wrap items-baseline gap-x-6"><h1 className="cd-title">{t('myDocuments')}</h1>
+            <Link href="/apprendre?library=1" className="inline-flex min-h-11 items-center gap-2 font-semibold text-[var(--cd-brand)] hover:underline">{fr ? 'Mes parcours' : 'My courses'}<ArrowRight className="size-4" /></Link>
+          </div>
           {(documents.length > 0 || query || page > 0 || loadError) && <ImportDocumentButton compact className="cd-action cd-import" />}
         </header>
 

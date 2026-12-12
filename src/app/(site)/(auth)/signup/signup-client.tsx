@@ -40,7 +40,7 @@ export default function SignupClient() {
   const supabase = createClient()
   const placement = searchParams.get('placement')
   const source = searchParams.get('from') === 'quizlet-guide' ? 'quizlet-guide' : 'web'
-  const attribution = source === 'quizlet-guide' && placement && ['intro', 'demo', 'end'].includes(placement)
+  const attribution = source === 'quizlet-guide' && placement && ['header', 'intro', 'demo', 'end'].includes(placement)
     ? { source, placement } : { source }
   const isDemo = searchParams.get('demo') === 'true'
 
