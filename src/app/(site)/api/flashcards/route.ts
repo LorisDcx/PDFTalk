@@ -1,7 +1,7 @@
 import { courseQuestionInstructions } from '@/lib/course-question-quality'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase/server'
-import { openai } from '@/lib/openai'
+import { createTextCompletion } from '@/lib/openai'
 import { checkUserUsage, deductPages, calculatePageCost } from '@/lib/usage'
 import { usageFailureResponse } from '@/lib/usage-response'
 import { getPlanLimits } from '@/lib/plans'
@@ -17,14 +17,12 @@ const languageNames: Record<string, string> = {
 }
 
 async function generateBatch(documentContent: string, count: number, language: string, existing: string[]): Promise<GeneratedCard[]> {
-  const response = await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
+  const response = await createTextCompletion('flashcards', {
     messages: [
       { role: 'system', content: `Create exactly ${count} distinct, useful student flashcards in ${language} from the document excerpts. ${courseQuestionInstructions} Questions must be specific and answers concise (one or two sentences). Cover different important concepts, not repeated facts. For each card, copy a short sourceQuote EXACTLY from the excerpts when possible. Never invent a source or page. Return valid JSON only: {"flashcards":[{"question":"...","answer":"...","sourceQuote":"..."}]}\n\nDOCUMENT:\n${documentContent}` },
       { role: 'user', content: `Create ${count} flashcards. Avoid these existing questions: ${existing.slice(-100).join(' | ') || 'none'}.` },
     ],
-    temperature: 0.55,
-    max_tokens: Math.min(8000, Math.max(2000, count * 180)),
+    max_completion_tokens: Math.min(10000, Math.max(3000, count * 200)),
     response_format: { type: 'json_object' },
   })
   const content = response.choices[0]?.message?.content

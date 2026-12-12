@@ -1,10 +1,13 @@
+import { AI_MODELS, type TextTask } from './ai-models.ts'
+
 export type StudyDomain = 'physics' | 'chemistry' | 'mathematics' | 'biology' | 'law' | 'languages' | 'general'
 export type StudyIntent = 'solve' | 'explain'
 
 export type TutorProfile = {
   domain: StudyDomain
   intent: StudyIntent
-  model: 'gpt-5-mini' | 'gpt-5.6-terra'
+  model: typeof AI_MODELS.everyday | typeof AI_MODELS.reasoning
+  task: Extract<TextTask, 'chat' | 'exercise'>
   reasoningEffort: 'low' | 'medium'
   maxCompletionTokens: number
   guidance: string
@@ -63,7 +66,8 @@ export function selectTutorProfile(question: string, documentContext: string): T
   return {
     domain: selected?.id || 'general',
     intent,
-    model: complex ? 'gpt-5.6-terra' : 'gpt-5-mini',
+    model: complex ? AI_MODELS.reasoning : AI_MODELS.everyday,
+    task: complex ? 'exercise' : 'chat',
     reasoningEffort: complex || intent === 'solve' ? 'medium' : 'low',
     maxCompletionTokens: complex ? 7000 : 3600,
     guidance: selected?.guidance || 'Explain the relevant concepts clearly and tailor the depth to the question.',

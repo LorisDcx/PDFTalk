@@ -298,7 +298,11 @@ export default function DocumentPage() {
         body: JSON.stringify({ documentId: document.id, filePath: document.file_path, fileName: document.file_name, language }),
       })
       const result = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(result.error || t('unexpectedError'))
+      if (!response.ok) {
+        if (['quota_exceeded', 'insufficient_pages', 'daily_limit_reached'].includes(result.code)) throw new Error(t('insufficientPages'))
+        if (result.code === 'subscription_expired') throw new Error(t('accessExpired'))
+        throw new Error(language === 'fr' ? 'Analyse indisponible pour le moment. Ton PDF reste enregistré.' : 'Analysis is temporarily unavailable. Your PDF is still saved.')
+      }
       await loadDocument()
       toast({ title: t('documentUploaded'), description: language === 'fr' ? 'Ton document est prêt à réviser.' : 'Your document is ready to study.' })
     } catch (error) {
@@ -382,10 +386,10 @@ export default function DocumentPage() {
         ) : document.status === 'failed' ? (
           <div className="mx-auto max-w-3xl px-5 py-20 text-center">
             <div className="mx-auto mb-6 flex size-16 items-center justify-center rounded-2xl bg-[#f7e6e2] text-[#a0443d]"><AlertCircle className="size-7" /></div>
-            <h2 className="font-editorial text-3xl">{t('error')}</h2>
-            <p className="mt-3 text-[#756772]">{t('unexpectedError')}</p>
+            <h2 className="cd-heading">{language === 'fr' ? 'L’analyse s’est interrompue' : 'Analysis stopped'}</h2>
+            <p className="mt-3 text-[var(--cd-muted)]">{language === 'fr' ? 'Ton PDF est enregistré. Relance la préparation de ta fiche sans le réimporter.' : 'Your PDF is saved. Retry the analysis without uploading it again.'}</p>
             <div className="mt-7 flex flex-wrap justify-center gap-3">
-              <Button onClick={() => void retryAnalysis()} disabled={retrying} className="bg-[#b84432] text-white">{retrying && <Loader2 className="mr-2 size-4 animate-spin" />}{language === 'fr' ? 'Relancer l’analyse' : 'Retry analysis'}</Button>
+              <Button onClick={() => void retryAnalysis()} disabled={retrying} className="cd-action">{retrying && <Loader2 className="mr-2 size-4 animate-spin" />}{retrying ? t('processing') : language === 'fr' ? 'Relancer l’analyse' : 'Retry analysis'}</Button>
               <Button asChild variant="outline"><Link href="/dashboard"><ArrowLeft className="mr-2 size-4" />{t('dashboard')}</Link></Button>
             </div>
           </div>
@@ -453,7 +457,7 @@ export default function DocumentPage() {
                       <div><h2 className="font-editorial text-2xl sm:text-3xl">{t('easyReading')}</h2><p className="mt-1 text-sm text-[var(--cd-muted)]">{t('easyReadingDesc')}</p></div>
                       {summary?.easy_reading && <TranslateButton content={summary.easy_reading} onTranslate={setTranslatedEasyReading} />}
                     </div>
-                    {summary?.easy_reading ? <div className="study-chat-answer max-w-3xl text-base leading-8 text-[#4f4050]"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { trust: false, strict: 'ignore', throwOnError: false }]]}>{translatedEasyReading || summary.easy_reading}</ReactMarkdown></div> : <p className="text-base leading-7 text-[var(--cd-muted)]">{t('easyReadingEmpty')}</p>}
+                    {summary?.easy_reading ? <div className="study-chat-answer max-w-3xl text-base leading-8 text-[#4f4050]"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { trust: false, strict: 'ignore', throwOnError: false }]]}>{translatedEasyReading || summary.easy_reading}</ReactMarkdown></div> : <p className="text-base leading-7 text-[var(--cd-muted)]">{language === 'fr' ? 'La lecture simplifiée est indisponible. Ta synthèse reste accessible. Pour réessayer, utilise « Refaire dans ma langue » au-dessus.' : 'Simplified reading is unavailable. Your notes are ready. Regenerate the notes above to try again.'}</p>}
                   </section>
                   {digest.keyClauses?.length > 0 && <details className="group rounded-2xl border border-[var(--cd-line)] bg-white">
                     <summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 text-base font-semibold text-[var(--cd-ink)] sm:px-8">

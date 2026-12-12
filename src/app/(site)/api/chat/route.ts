@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase/server'
-import { openai } from '@/lib/openai'
+import { createTextCompletion } from '@/lib/openai'
+import type { TextTask } from '@/lib/ai-models'
 import { getDocumentContextWithStatus } from '@/lib/document-context'
 import { selectDocumentContext, verifySourceQuote } from '@/lib/document-retrieval'
 import { buildTutorPrompt, selectTutorProfile } from '@/lib/chat-tutor'
 import { formatChatAnswer, isRenderableChatAnswer } from '@/lib/chat-answer-format'
+
+export const maxDuration = 90
 
 export async function POST(request: NextRequest) {
   try {
@@ -53,25 +56,23 @@ export async function POST(request: NextRequest) {
       ...conversationHistory,
       { role: 'user' as const, content: question },
     ]
-    const askModel = async (model: 'gpt-5.6-terra' | 'gpt-5-mini' | 'gpt-4o-mini') => {
-      const response = model === 'gpt-4o-mini'
-        ? await openai.chat.completions.create({ model, messages, max_tokens: 3600, temperature: 0.2, response_format: { type: 'json_object' } })
-        : await openai.chat.completions.create({ model, reasoning_effort: tutor.reasoningEffort, messages, max_completion_tokens: tutor.maxCompletionTokens, response_format: { type: 'json_object' } })
+    const askModel = async (task: TextTask) => {
+      const response = await createTextCompletion(task, { messages, max_completion_tokens: tutor.maxCompletionTokens, response_format: { type: 'json_object' } }, { timeout: 35000, maxRetries: 0, signal: request.signal })
       const content = response.choices[0]?.message?.content?.trim()
-      if (!content) throw new Error(`Empty response from ${model}`)
+      if (!content) throw new Error(`Empty response for ${task}`)
       let parsed: { answer?: unknown; sourceQuote?: unknown }
-      try { parsed = JSON.parse(content) } catch { throw new Error(`Invalid JSON from ${model}`) }
-      if (typeof parsed.answer !== 'string' || !parsed.answer.trim()) throw new Error(`Empty answer from ${model}`)
+      try { parsed = JSON.parse(content) } catch { throw new Error(`Invalid JSON for ${task}`) }
+      if (typeof parsed.answer !== 'string' || !parsed.answer.trim()) throw new Error(`Empty answer for ${task}`)
       return { answer: parsed.answer.trim(), sourceQuote: parsed.sourceQuote }
     }
 
     let result
     try {
-      result = await askModel(tutor.model)
+      result = await askModel(tutor.task)
     } catch (primaryError) {
       console.error('Primary chat model failed; trying fallback:', primaryError)
       try {
-        result = await askModel(tutor.model === 'gpt-5.6-terra' ? 'gpt-5-mini' : 'gpt-4o-mini')
+        result = await askModel('fallback')
       } catch (fallbackError) {
         console.error('Fallback chat model failed:', fallbackError)
         return NextResponse.json({ error: 'AI service temporarily unavailable', code: 'ai_unavailable' }, { status: 502 })
@@ -81,16 +82,14 @@ export async function POST(request: NextRequest) {
     let answer = formatChatAnswer(result.answer)
     if (!answer || !isRenderableChatAnswer(answer)) {
       try {
-        const repair = await openai.chat.completions.create({
-          model: 'gpt-5-mini',
-          reasoning_effort: 'low',
+        const repair = await createTextCompletion('format', {
           max_completion_tokens: 7000,
           response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: 'Repair the Markdown and LaTeX formatting of this study answer. Return JSON with one string field named answer. Preserve all reasoning, numbers, units, assumptions and conclusions. Do not add new claims. Use $...$ for inline math. Every display equation must have its opening and closing $$ on separate lines with blank lines around the equation. Close every math delimiter. Put headings, list items and table rows on separate lines.' },
             { role: 'user', content: result.answer },
           ],
-        })
+        }, { timeout: 15000, maxRetries: 0, signal: request.signal })
         const repaired = JSON.parse(repair.choices[0]?.message?.content || '{}') as { answer?: unknown }
         answer = typeof repaired.answer === 'string' ? formatChatAnswer(repaired.answer) : null
       } catch (repairError) {

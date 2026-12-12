@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase/server'
-import { openai } from '@/lib/openai'
+import { createTextCompletion } from '@/lib/openai'
 import { checkUserUsage, deductPages, calculatePageCost } from '@/lib/usage'
 import { usageFailureResponse } from '@/lib/usage-response'
 import { getDocumentContext } from '@/lib/document-context'
@@ -181,14 +181,12 @@ IMPORTANT RULES:
 6. Make bullet points concise (max 10 words each)
 7. ALL TEXT MUST BE IN ${targetLanguage}`
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+    const response = await createTextCompletion('slides', {
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Generate a ${count}-slide presentation about this document. Write all content in ${targetLanguage}.` },
       ],
-      temperature: 0.7,
-      max_tokens: 3000,
+      max_completion_tokens: 5000,
       response_format: { type: 'json_object' },
     })
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { openai } from '@/lib/openai'
+import { createTextCompletion } from '@/lib/openai'
+import { selectTutorProfile } from '@/lib/chat-tutor'
 import { learningRequestSchema, learningPlanSchema, learningLessonSchema, learningFeedbackSchema, buildLearningPrompt } from '@/lib/learning'
 import { checkLearningAccess, chargeLearningGeneration } from '@/lib/learning-access'
 import { getDocumentContextWithStatus } from '@/lib/document-context'
@@ -35,14 +36,16 @@ export async function POST(request: NextRequest) {
     const allowance = input.action === 'coach' ? await reserveIncludedCoaching(access.user.id) : null
     if (allowance?.code) return NextResponse.json(allowance, { status: allowance.code === 'learning_daily_limit' ? 429 : allowance.code === 'subscription_expired' ? 403 : 503 })
     const modelInput = input.action === 'coach' ? { ...input, lesson: { ...input.lesson, content: input.lesson.content.slice(0, 9000) }, history: input.history.map(message => ({ ...message, content: message.content.slice(0, 1600) })) } : input
-    const response = await openai.chat.completions.create({
-      model: process.env.LEARNING_TEXT_MODEL || 'gpt-6-luna', reasoning_effort: 'medium', max_completion_tokens: learningTokenLimit[input.action],
+    const task = input.action === 'plan' ? 'learningPlan' : input.action === 'lesson' ? 'learningLesson'
+      : selectTutorProfile(input.question, `${input.profile.topic} ${input.lesson.content}`).task === 'exercise' ? 'exercise' : 'learningCoach'
+    const response = await createTextCompletion(task, {
+      max_completion_tokens: learningTokenLimit[input.action],
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: buildLearningPrompt(input, studyLanguageNames[input.language], source) },
         { role: 'user', content: JSON.stringify(modelInput) },
       ],
-    }, { timeout: 80000, maxRetries: 0, signal: request.signal })
+    }, { timeout: 80000, maxRetries: 0, signal: request.signal }, process.env.LEARNING_TEXT_MODEL)
     console.info('learning_usage', { userId: access.user.id, action: input.action, model: response.model,
       inputTokens: response.usage?.prompt_tokens, outputTokens: response.usage?.completion_tokens,
       totalTokens: response.usage?.total_tokens, quotaPages: learningCost[input.action] })

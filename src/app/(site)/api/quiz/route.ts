@@ -1,7 +1,7 @@
 import { courseQuestionInstructions } from '@/lib/course-question-quality'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase/server'
-import { openai } from '@/lib/openai'
+import { createTextCompletion } from '@/lib/openai'
 import { checkUserUsage, deductPages, calculatePageCost } from '@/lib/usage'
 import { usageFailureResponse } from '@/lib/usage-response'
 import { getPlanLimits } from '@/lib/plans'
@@ -17,14 +17,12 @@ const languageNames: Record<string, string> = {
 }
 
 async function generateBatch(content: string, count: number, language: string, existing: string[]): Promise<GeneratedQuizQuestion[]> {
-  const response = await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
+  const response = await createTextCompletion('quiz', {
     messages: [
       { role: 'system', content: `Create exactly ${count} distinct multiple-choice study questions in ${language}. ${courseQuestionInstructions} Each has four plausible, distinct options and exactly one correct answer. Test important concepts at varied difficulty. Copy a short sourceQuote EXACTLY from the document when possible; never invent a page. Return valid JSON only: {"questions":[{"question":"...","correctAnswer":"...","options":["...","...","...","..."],"sourceQuote":"..."}]}\n\nDOCUMENT:\n${content}` },
       { role: 'user', content: `Create ${count} questions. Avoid these existing questions: ${existing.slice(-100).join(' | ') || 'none'}.` },
     ],
-    temperature: 0.55,
-    max_tokens: Math.min(8000, Math.max(2400, count * 240)),
+    max_completion_tokens: Math.min(10000, Math.max(3600, count * 280)),
     response_format: { type: 'json_object' },
   })
   const output = response.choices[0]?.message?.content

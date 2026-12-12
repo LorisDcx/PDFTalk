@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase/server'
 import { extractTextFromPDF, prepareDocumentText, PDFExtractionError } from '@/lib/pdf'
-import { generateDocumentDigest, generateEasyReading } from '@/lib/openai'
+import { generateStudySheet } from '@/lib/openai'
 import { getPlanLimits } from '@/lib/plans'
 import { isTrialExpired } from '@/lib/utils'
 import { checkUserUsage, deductPages } from '@/lib/usage'
@@ -144,17 +144,14 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    let failureCode = 'ai_unavailable'
     // Process document with AI
     try {
       const sourceText = prepared.text
 
-      const [digestResult, easyReadingResult] = await Promise.all([
-        generateDocumentDigest(sourceText, language),
-        generateEasyReading(sourceText, language),
-      ])
-      const { digest } = digestResult
-      const { easyReading } = easyReadingResult
+      const { digest, easyReading, tokensUsed } = await generateStudySheet(sourceText, language)
 
+      failureCode = 'save_failed'
       const { error: summaryError } = await supabase.from('summaries').insert({
         document_id: document.id,
         summary: digest.summary,
@@ -164,12 +161,16 @@ export async function POST(request: NextRequest) {
         actions: digest.actions,
         easy_reading: easyReading,
         source_text: sourceText,
-        tokens_used: digestResult.tokensUsed + easyReadingResult.tokensUsed,
+        tokens_used: tokensUsed,
       } as any)
       if (summaryError) throw summaryError
 
+      failureCode = 'usage_charge_failed'
       const charge = await deductPages(supabase, user.id, pdfData.numPages, true)
-      if (!charge.success) throw new Error(charge.error)
+      if (!charge.success) {
+        failureCode = charge.code || failureCode
+        throw new Error(charge.error)
+      }
 
       await supabase
         .from('documents')
@@ -180,7 +181,8 @@ export async function POST(request: NextRequest) {
         .eq('id', document.id)
 
     } catch (aiError) {
-      console.error('AI processing error:', aiError)
+      const cause = aiError as { code?: string; status?: number }
+      console.error('Document analysis failed', { stage: failureCode, code: cause?.code, status: cause?.status })
 
       await supabase
         .from('documents')
@@ -189,8 +191,9 @@ export async function POST(request: NextRequest) {
 
       return NextResponse.json({
         error: 'Document analysis failed',
+        code: failureCode,
         documentId: document.id
-      }, { status: 500 })
+      }, { status: failureCode === 'quota_exceeded' ? 403 : 503 })
     }
 
     return NextResponse.json({

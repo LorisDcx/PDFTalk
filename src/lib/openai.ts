@@ -3,10 +3,38 @@ import type { DocumentDigest } from '@/types/database'
 import { sampleDocumentSections, verifySourceQuote } from '@/lib/document-retrieval'
 import { courseQuestionInstructions, isCourseQuestion } from '@/lib/course-question-quality'
 import { cleanSummaryItem, studyLanguageNames, type StudyLanguage } from '@/lib/study-language'
+import { estimateTextCost, textModelSettings, type TextTask } from '@/lib/ai-models'
 
 export const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
+  maxRetries: 1,
+  timeout: 80_000,
 })
+
+type TextRequest = Omit<OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+  'model' | 'stream' | 'reasoning_effort' | 'temperature' | 'top_p' | 'max_tokens'>
+
+/** Shared model policy and content-free usage logging for every text feature. */
+export async function createTextCompletion(task: TextTask, request: TextRequest, options?: OpenAI.RequestOptions, learningOverride?: string) {
+  const startedAt = Date.now()
+  const response = await openai.chat.completions.create({
+    ...request, ...textModelSettings(task, learningOverride), stream: false, service_tier: 'default',
+  }, options)
+  const usage = response.usage
+  console.info('ai_usage', {
+    task, model: response.model, requestId: response.id,
+    inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens,
+    reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens,
+    cachedInputTokens: usage?.prompt_tokens_details?.cached_tokens,
+    estimatedStandardUncachedUsd: usage ? estimateTextCost(response.model, usage.prompt_tokens, usage.completion_tokens) : null,
+    durationMs: Date.now() - startedAt, finishReason: response.choices[0]?.finish_reason,
+  })
+  if (response.choices[0]?.finish_reason === 'length') throw new Error(`Incomplete AI output for ${task}`)
+  return response
+}
+
+// Both requests run concurrently. Leave room in the 60s import route for PDF extraction and persistence.
+const documentOptions = { maxRetries: 0, timeout: 38_000 }
 
 export async function generateDocumentDigest(text: string, language: StudyLanguage = 'fr', documentType?: string) {
   const typeContext = documentType 
@@ -14,8 +42,7 @@ export async function generateDocumentDigest(text: string, language: StudyLangua
     : 'Identify the type of study material (lecture notes, textbook excerpt, article, exercise sheet, slides, or other).'
 
   const source = sampleDocumentSections(text, 60_000)
-  const response = await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
+  const response = await createTextCompletion('summary', {
     messages: [
       {
         role: 'system',
@@ -47,10 +74,9 @@ Return your analysis in the following JSON format:
         content: `Analyze these course excerpts and answer in ${studyLanguageNames[language]}:\n\n${source}`
       }
     ],
-    temperature: 0.3,
-    max_tokens: 4000,
+    max_completion_tokens: 6000,
     response_format: { type: 'json_object' }
-  })
+  }, documentOptions)
 
   const content = response.choices[0].message.content
   if (!content) throw new Error('No response from OpenAI')
@@ -77,9 +103,7 @@ Return your analysis in the following JSON format:
 
 export async function generateEasyReading(text: string, language: StudyLanguage = 'fr') {
   const source = sampleDocumentSections(text, 60_000)
-  const response = await openai.chat.completions.create({
-    model: 'gpt-5-mini',
-    reasoning_effort: 'medium',
+  const response = await createTextCompletion('reading', {
     messages: [
       {
         role: 'system',
@@ -100,17 +124,28 @@ Return a concise, accurate, readable explanation in ${studyLanguageNames[languag
       }
     ],
     max_completion_tokens: 5000,
-  })
+  }, documentOptions)
 
   const easyReading = response.choices[0]?.message?.content?.trim()
   if (!easyReading) throw new Error('No easy-reading response from OpenAI')
   return { easyReading, tokensUsed: response.usage?.total_tokens ?? 0 }
 }
 
+/** A missing supplementary explanation must never discard a valid study sheet. */
+export async function generateStudySheet(text: string, language: StudyLanguage) {
+  const [main, reading] = await Promise.all([
+    generateDocumentDigest(text, language),
+    generateEasyReading(text, language).catch((error: unknown) => {
+      const problem = error as { status?: number; code?: string }
+      console.warn('Supplementary reading unavailable', { status: problem?.status, code: problem?.code })
+      return null
+    }),
+  ])
+  return { digest: main.digest, easyReading: reading?.easyReading ?? null, tokensUsed: main.tokensUsed + (reading?.tokensUsed ?? 0) }
+}
+
 export async function compareDocuments(text1: string, text2: string) {
-  const response = await openai.chat.completions.create({
-    model: 'gpt-5-nano',
-    reasoning_effort: 'minimal',
+  const response = await createTextCompletion('compare', {
     messages: [
       {
         role: 'system',
@@ -163,9 +198,7 @@ export async function translateText(text: string, targetLanguage: string = 'fr')
     'ar': 'Arabic'
   }
 
-  const response = await openai.chat.completions.create({
-    model: 'gpt-5-nano',
-    reasoning_effort: 'minimal',
+  const response = await createTextCompletion('translation', {
     messages: [
       {
         role: 'system',

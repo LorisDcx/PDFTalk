@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase/server'
-import { openai } from '@/lib/openai'
+import { createTextCompletion } from '@/lib/openai'
 import { checkUserUsage, deductPages, checkHumanizerUsage, deductHumanizerCredit } from '@/lib/usage'
 import { usageFailureResponse } from '@/lib/usage-response'
 
@@ -47,11 +47,9 @@ export async function POST(request: NextRequest) {
         ? `Sujet : ${subject}\nOrientation : ${thesis || 'libre'}\nLongueur souhaitée : environ ${wordCount} mots.`
         : `Texte à commenter :\n${text}\nConsigne : ${subject || 'analyse libre'}\nLongueur souhaitée : environ ${wordCount} mots.`
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o',
+    const response = await createTextCompletion(isRewrite ? 'rewrite' : 'writer', {
       messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }],
-      temperature: 0.7,
-      max_tokens: 6000,
+      max_completion_tokens: 9000,
     })
     const content = response.choices[0]?.message?.content?.trim()
     if (!content) return NextResponse.json({ error: 'Réponse vide de l’IA' }, { status: 502 })

@@ -14,7 +14,8 @@ const thermodynamics = selectTutorProfile(
 )
 assert.equal(thermodynamics.domain, 'physics')
 assert.equal(thermodynamics.intent, 'solve')
-assert.equal(thermodynamics.model, 'gpt-5.6-terra')
+assert.equal(thermodynamics.model, 'gpt-6.1-sol')
+assert.equal(thermodynamics.task, 'exercise')
 assert.equal(thermodynamics.reasoningEffort, 'medium')
 
 const prompt = buildTutorPrompt(thermodynamics, '[[PAGE 1]] T=27 °C')
@@ -30,7 +31,8 @@ assert.equal(organic.intent, 'solve')
 
 const overview = selectTutorProfile('Explique le résumé de ce PDF', 'Introduction à la littérature')
 assert.equal(overview.intent, 'explain')
-assert.equal(overview.model, 'gpt-5-mini')
+assert.equal(overview.model, 'gpt-6-luna')
+assert.equal(overview.task, 'chat')
 
 const rendered = renderToStaticMarkup(React.createElement(ReactMarkdown, {
   remarkPlugins: [remarkGfm, remarkMath],

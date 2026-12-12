@@ -11,6 +11,7 @@ import { learningCopy, learningError } from '../src/lib/learning-copy.ts'
 import * as voice from '../src/lib/learning-voice.ts'
 import * as costs from '../src/lib/learning-cost.ts'
 import * as quality from '../src/lib/course-question-quality.ts'
+import * as tutor from '../src/lib/chat-tutor.ts'
 
 const profile = { topic: 'Derivatives', goal: 'Differentiate a polynomial', knowledge: 'I know powers', level: 'beginner' }
 const plan = { title: 'Derivatives', introduction: 'A focused course', steps: [
@@ -49,6 +50,7 @@ const modules = {
   '@/lib/learning': learning,
   '@/lib/learning-cost': costs,
   '@/lib/course-question-quality': quality,
+  '@/lib/chat-tutor': tutor,
   '@/lib/learning-coaching': { reserveIncludedCoaching: async () => ({ code: coachingCode, limit: 20, remaining: coachingCode ? 0 : 19, resetAt: '2026-10-03T00:00:00.000Z' }) },
   '@/lib/learning-voice': voice,
   '@/lib/learning-access': {
@@ -59,8 +61,9 @@ const modules = {
   '@/lib/document-retrieval': retrieval,
   '@/lib/study-language': { studyLanguageNames: { fr: 'French', en: 'English' } },
   '@/lib/chat-answer-format': formatting,
-  '@/lib/openai': { openai: {
-    chat: { completions: { create: async () => { modelCalls++; return { choices: [{ message: { content: JSON.stringify(modelResult) } }] } } } },
+  '@/lib/openai': {
+    createTextCompletion: async task => { assert.ok(['learningPlan', 'learningLesson', 'learningCoach', 'exercise'].includes(task)); modelCalls++; return { choices: [{ message: { content: JSON.stringify(modelResult) } }] } },
+    openai: {
     audio: { speech: { create: async () => { speechCalls++; return new Response(speechEmpty ? new Uint8Array() : new Uint8Array([1, 2, 3])) } }, transcriptions: { create: async input => { assert.equal(input.model, 'gpt-transcribe'); transcriptionCalls++; return { text: transcript } } } },
   } },
 }

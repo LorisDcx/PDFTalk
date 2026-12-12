@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase/server'
-import { openai } from '@/lib/openai'
+import { createTextCompletion } from '@/lib/openai'
 import { getDocumentContext } from '@/lib/document-context'
 
 export async function POST(request: NextRequest) {
@@ -26,9 +26,7 @@ export async function POST(request: NextRequest) {
     }
     const targetLanguage = languageNames[language] || 'English'
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-5-nano',
-      reasoning_effort: 'minimal',
+    const response = await createTextCompletion('suggestions', {
       messages: [
         { 
           role: 'system', 
