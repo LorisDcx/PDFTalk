@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { ArrowRight, BookOpen } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { courseHeading } from '@/lib/learning-presentation'
 import { listCourses, type SavedCourse } from '@/lib/learning-history'
 import { useLanguage } from '@/lib/i18n'
 
@@ -31,11 +32,12 @@ export function LearningLibrary({ userId, initiallyOpen, onDismiss, onSelect }: 
       <ul className="divide-y divide-[var(--cd-line)]">
         {library?.courses.map(course => {
           const { plan, activeStep, completed } = course.session
+          const heading = courseHeading(plan.title, fr)
           return <li key={course.key}><button className="flex w-full items-center gap-4 rounded-lg p-3 text-left hover:bg-[var(--cd-paper)]" onClick={() => { setOpen(false); onSelect(course) }}>
             <span className="min-w-0 flex-1">
-              <strong className="block break-words">{plan.title}</strong>
+              <strong className="block break-words">{heading.title}</strong>
               <span className="mt-1 block text-sm text-[var(--cd-muted)]">
-                {course.documentId ? 'PDF' : fr ? 'Sujet libre' : 'Topic'} · {completed.length === plan.steps.length ? (fr ? 'Terminé' : 'Completed') : `${fr ? 'Étape' : 'Step'} ${activeStep + 1} / ${plan.steps.length}`}
+                {heading.level && heading.level + ' · '}{course.documentId ? 'PDF' : fr ? 'Sujet libre' : 'Topic'} · {completed.length === plan.steps.length ? (fr ? 'Terminé' : 'Completed') : `${fr ? 'Étape' : 'Step'} ${activeStep + 1} / ${plan.steps.length}`}
                 {course.updated > 0 && ' · ' + new Date(course.updated).toLocaleDateString(language)}
               </span>
             </span>

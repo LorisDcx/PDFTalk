@@ -3,16 +3,13 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { learningCost } from '@/lib/learning-cost'
-import { ArrowRight, CheckCircle2, ChevronDown, Download, Loader2, MessageCircle } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import remarkMath from 'remark-math'
-import rehypeKatex from 'rehype-katex'
+import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, Download, Loader2, MessageCircle, Plus } from 'lucide-react'
+import { Markdown } from './learning-markdown'
+import { LearningTutor } from './learning-tutor'
+import { answerFields, courseHeading, numberedAnswers } from '@/lib/learning-presentation'
 import { Button } from '@/components/ui/button'
-import { LearningMicrophone } from '@/components/learning-microphone'
 import { spokenText } from '@/lib/learning-voice'
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { LearningReader } from '@/components/learning-reader'
 import { LearningAudio } from '@/components/learning-audio'
 import { useAuth } from '@/components/auth-provider'
 import { useLanguage } from '@/lib/i18n'
@@ -26,10 +23,6 @@ const actionClass = 'min-h-11 h-auto whitespace-normal bg-[var(--cd-brand)] px-5
 
 // Saved model titles may already include their step number.
 function stepTitle(title: string) { return title.replace(/^\s*(?:étape\s+|step\s+)?\d+\s*[.):\-–]\s+/i, '') }
-
-function Markdown({ children }: { children: string }) {
-  return <div className="study-chat-answer min-w-0 break-words text-base leading-8"><ReactMarkdown components={{ h1: props => <h4 className="mb-3 mt-5 text-lg font-bold">{props.children}</h4> }} remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { trust: false, strict: 'ignore', throwOnError: false }]]}>{children}</ReactMarkdown></div>
-}
 
 export function LearningWorkspace({ userId, selectedKey, setup, library, startNew = false, onNew, onResume, documentId = null, documentName, onOpenSource }: { userId: string; selectedKey?: string; setup?: ReactNode; library?: ReactNode; startNew?: boolean; onNew?: () => void; onResume?: () => void; documentId?: string | null; documentName?: string; onOpenSource?: (page?: number) => void }) {
   const { language } = useLanguage()
@@ -45,12 +38,9 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   const initialEdit = useRef(startNew)
   const [pending, setPending] = useState<LearningRequest['action'] | null>(null)
   const [voiceBusy, setVoiceBusy] = useState(false)
-  const [voiceReady, setVoiceReady] = useState(false)
   const [programOpen, setProgramOpen] = useState(false)
   const programId = useId()
   const fr = language === 'fr'
-  const [oral, setOral] = useState(false)
-  const [readReply, setReadReply] = useState(false)
   const [compact, setCompact] = useState(false)
   const [tutorOpen, setTutorOpen] = useState(false)
   const workspaceRef = useRef<HTMLDivElement>(null)
@@ -63,7 +53,6 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   const busyRef = useRef(false)
   const lessonRef = useRef<HTMLElement>(null)
   const feedbackRef = useRef<HTMLDivElement>(null)
-  const conversationRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let active = true
@@ -104,9 +93,12 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   }, [ready])
 
   const conversation = session?.conversations[session.activeStep]
-  useEffect(() => {
-    if (conversationRef.current) conversationRef.current.scrollTop = conversationRef.current.scrollHeight
-  }, [conversation, tutorOpen, compact])
+  const lesson = session?.lessons[session.activeStep]
+  const storedAnswers = session?.answers[session.activeStep]
+  const answers = answerFields(storedAnswers, lesson?.questions.length || 0)
+  const answerLength = numberedAnswers(answers).length
+  const canEvaluate = answers.length > 0 && answers.every(item => item.trim()) && answerLength <= 3000
+  const title = session ? courseHeading(session.plan.title, fr) : null
 
   const refreshUsage = () => { void refreshProfile().catch(() => {}) }
   const request = async (input: LearningRequest) => {
@@ -144,8 +136,6 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     if (!data) return
     setStorageKey(`${sourceKey}:${crypto.randomUUID()}`)
     setSession({ version: 1, profile, plan: data.plan, activeStep: 0, lessons: {}, completed: [], conversations: {}, answers: {}, adaptation: '', assessments: {} })
-    setReadReply(false)
-    setOral(false)
     setQuestion('')
     setEditing(false)
     onResume?.()
@@ -156,15 +146,14 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     if (!data) return
     setSession(previous => previous ? { ...previous, lessons: { ...previous.lessons, [previous.activeStep]: data.lesson } } : previous)
   }
-  const coach = async (mode: 'question' | 'evaluate', spokenQuestion?: string) => {
-    if (!session || !session.lessons[session.activeStep]) return
-    const content = mode === 'evaluate' ? session.answers[session.activeStep] || '' : spokenQuestion ?? question
-    if (!content.trim()) return
+  const coach = async (mode: 'question' | 'evaluate', message?: string): Promise<string | null> => {
+    if (!session || !lesson || (mode === 'evaluate' && !canEvaluate)) return null
+    const content = mode === 'evaluate' ? numberedAnswers(answers) : message
+    if (!content?.trim()) return null
     const history = (session.conversations[session.activeStep] || []).slice(-4)
-    setReadReply(false)
     setCoachMode(mode)
     const data = await request({ action: 'coach', documentId, language, profile: session.profile, step: session.plan.steps[session.activeStep], lesson: session.lessons[session.activeStep], question: content, mode, history })
-    if (!data) return
+    if (!data) return null
     setSession(previous => {
       if (!previous) return previous
       const index = previous.activeStep
@@ -175,15 +164,13 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
         completed: data.mastered ? [...new Set([...previous.completed, index])] : previous.completed,
         adaptation: mode === 'evaluate' ? data.answer : previous.adaptation }
     })
-    if (mode === 'question') { setQuestion(''); setVoiceReady(false); setReadReply(oral && (!compact || tutorOpen)) }
-    else requestAnimationFrame(() => feedbackRef.current?.focus())
+    if (mode === 'evaluate') requestAnimationFrame(() => feedbackRef.current?.focus())
+    return data.narration || spokenText(data.answer)
   }
   const selectStep = (index: number) => {
     if (!session || pending || voiceBusy || (index > 0 && !session.completed.includes(index - 1))) return
     setSession({ ...session, activeStep: index })
     setQuestion('')
-    setReadReply(false)
-    setVoiceReady(false)
     setProgramOpen(false)
     setErrorCode(null)
     lessonRef.current?.focus({ preventScroll: true })
@@ -196,10 +183,11 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
       `${copy.topic}: ${session.profile.topic}\n${copy.goal}: ${session.profile.goal}\n${copy.level}: ${copy[session.profile.level]}`,
       ...session.plan.steps.map((step, index) => {
         const lesson = session.lessons[index]
+        const savedAnswers = answerFields(session.answers[index], lesson?.questions.length || 0)
         return [`## ${index + 1}. ${stepTitle(step.title)}`, step.objective, lesson?.content || '',
           lesson?.source ? `> ${lesson.source.quote}${lesson.source.page ? ` (p. ${lesson.source.page})` : ''}` : '',
           lesson ? `### ${copy.questions}\n${lesson.questions.map((item, i) => `${i + 1}. ${item}`).join('\n')}` : '',
-          session.answers[index] ? `### ${copy.answer}\n${session.answers[index]}` : '',
+          savedAnswers.some(Boolean) ? `### ${copy.answer}\n${numberedAnswers(savedAnswers)}` : '',
           session.assessments[index] ? `### ${copy.feedback}\n${session.assessments[index].answer}` : '',
           ...(session.conversations[index] || []).map(message => `${message.role === 'user' ? '>' : ''} ${message.content}`),
         ].filter(Boolean).join('\n\n')
@@ -214,7 +202,6 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   }
 
   if (!ready) return <p role="status" className="flex items-center gap-2 py-8"><Loader2 className="size-5 animate-spin" /><span suppressHydrationWarning>{copy.loading}</span></p>
-  const lesson = session?.lessons[session.activeStep]
   const currentStep = session?.plan.steps[session.activeStep]
   const completed = session?.completed.includes(session.activeStep)
   const error = errorCode ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-base text-red-900">
@@ -227,46 +214,16 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   const heading = lesson?.content.match(/^\s*#{1,4}\s+([^\n]+)\n+/)
   const lessonText = heading && currentStep && stepTitle(heading[1].trim()) === stepTitle(currentStep.title)
     ? lesson!.content.slice(heading[0].length) : lesson?.content
-  const tutor = session && lesson && <div className="cd-tutor">
-    <header>
-      <h3 className="flex items-center gap-2 text-lg font-semibold"><MessageCircle className="size-5 text-[var(--cd-brand)]" aria-hidden="true" />{copy.tutor}</h3>
-      {!conversation?.length && <p className="mt-2 text-sm leading-6 text-[var(--cd-muted)]">{copy.tutorHint}</p>}
-    </header>
-    {errorAction === 'coach' && coachMode === 'question' && error}
-    {(!!conversation?.length || (pending === 'coach' && coachMode === 'question')) ?
-      <div ref={conversationRef} className="cd-thread space-y-4 overflow-y-auto" aria-live="polite" aria-relevant="additions">
-        {(conversation || []).map((message, index) => <div key={`${index}:${message.content}`} className={message.role === 'user' ? 'rounded-xl bg-[var(--cd-paper)] p-3' : 'space-y-2'}>
-          <Markdown>{message.content}</Markdown>
-          {message.role === 'assistant' && <LearningReader text={message.narration || spokenText(message.content)} language={language} copy={copy} autoPlay={readReply && index === conversation!.length - 1} />}
-        </div>)}
-        {pending === 'coach' && coachMode === 'question' && <p role="status" className="flex items-center gap-2 text-sm text-[var(--cd-muted)]"><Loader2 className="size-4 shrink-0 animate-spin" />{copy.thinking}</p>}
-      </div> : <div className="flex flex-wrap gap-2">
-        {(fr ? ['Donne-moi un autre exemple.', 'Explique plus simplement.'] : ['Give me another example.', 'Explain in simpler terms.']).map(prompt => <button key={prompt} type="button" className="min-h-11 rounded-xl border border-[var(--cd-line)] px-3 text-left text-sm hover:bg-[var(--cd-paper)]" disabled={!!pending || voiceBusy} onClick={() => setQuestion(prompt)}>{prompt}</button>)}
-      </div>}
-    <form onSubmit={event => { event.preventDefault(); void coach('question') }} className="space-y-2">
-      <label className="block text-sm font-semibold">{copy.ask}<textarea required value={question} disabled={!!pending || voiceBusy} onChange={event => setQuestion(event.target.value)} rows={2} maxLength={3000} className={fieldClass} placeholder={copy.askPlaceholder} /></label>
-      <div className="flex flex-wrap items-start gap-2">
-        <LearningMicrophone key={session.activeStep} copy={copy} disabled={!!pending} onBusy={setVoiceBusy} onUsage={refreshUsage} onText={text => {
-          const message = [question.trim(), text].filter(Boolean).join(' ').slice(0, 3000)
-          setQuestion(message)
-          setVoiceReady(!oral)
-          if (oral) void coach('question', message)
-        }} />
-        {!voiceBusy && <Button type="submit" disabled={!!pending || !question.trim()} className="cd-action min-h-11 flex-1">{fr ? 'Envoyer' : 'Send'}</Button>}
-      </div>
-      {voiceReady && <p role="status" className="text-sm text-green-800">{copy.micReady}</p>}
-      <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input type="checkbox" className="size-4 accent-[var(--cd-brand)]" disabled={voiceBusy || !!pending} checked={oral} onChange={e => { setOral(e.target.checked); setReadReply(false); window.dispatchEvent(new Event('cramdesk-stop-reading')) }} />
-        {fr ? 'Conversation vocale' : 'Voice conversation'}
-      </label>
-      {oral && <p className="text-sm leading-5 text-[var(--cd-muted)]">{fr ? 'Termine ta dictée pour envoyer la question directement. Le navigateur lit la réponse. Relance le micro pour continuer.' : 'Finish dictating to send directly. Your browser reads the reply. Tap the microphone again for the next turn.'}</p>}
-      <details className="text-sm text-[var(--cd-muted)]"><summary className="cursor-pointer py-2">{copy.micDetails}</summary><p className="leading-6">{copy.micHint}</p></details>
-    </form>
-  </div>
+  const tutor = session && lesson && <LearningTutor key={storageKey + '-' + session.activeStep}
+    copy={copy} language={language} messages={conversation || []} question={question} onChange={setQuestion}
+    busy={voiceBusy} onBusy={setVoiceBusy} disabled={!!pending}
+    thinking={pending === 'coach' && coachMode === 'question'}
+    error={errorAction === 'coach' && coachMode === 'question' ? error : null}
+    onAsk={value => coach('question', value)} />
 
   return <div ref={workspaceRef} data-active={session && !editing ? true : undefined} className="learning-workspace space-y-6 text-[var(--cd-ink)]">
     {(!session || editing) && setup}
-    {onOpenSource && <Link className="cd-outline" href="/apprendre?library=1">{language === 'fr' ? 'Mes parcours' : 'My courses'}</Link>}
+    {onOpenSource && (!session || editing) && <Link className="cd-outline" href="/apprendre?library=1">{language === 'fr' ? 'Mes parcours' : 'My courses'}</Link>}
     {saveFailed && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-base text-red-900">{copy.saveError}</p>}
     {(!session || editing) ? <form onSubmit={event => { event.preventDefault(); void createPlan() }} className="cd-panel mx-auto max-w-5xl space-y-4 p-5 sm:p-8">
       {session && <div className="space-y-3"><p className="text-base leading-7">{copy.replace}</p><Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => exportCourse()}>{copy.export}</Button></div>}
@@ -288,22 +245,36 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
       {error}
       <div className="flex flex-wrap gap-3"><Button type="submit" disabled={(!!pending || voiceBusy) || !profile.topic.trim() || !profile.goal.trim()} className="cd-action">{pending && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden="true" />}{pending ? copy.building : copy.create}</Button>{session && <Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => { onResume?.(); setEditing(false); setProfile(session.profile); setErrorCode(null) }}>{copy.cancel}</Button>}</div>
     </form> : <>
-      <header className="cd-plan-title flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-        <h1 className="min-w-0 flex-1 break-words">{session.plan.title}</h1>
-        <div className="cd-plan-actions flex flex-wrap gap-2">{library}<Button type="button" variant="outline" aria-label={copy.export} title={copy.export} onClick={() => exportCourse()} className="min-h-11 min-w-11 h-auto gap-2 whitespace-normal"><Download className="size-4 shrink-0" aria-hidden="true" /><span className="hidden sm:inline">{copy.export}</span></Button><Button type="button" variant="ghost" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => { onNew?.(); setEditing(true); setProfile(initialProfile); setErrorCode(null); setVoiceReady(false); window.scrollTo({ top: 0 }) }}>{copy.newCourse}</Button></div>
-        <details className="w-full text-sm text-[var(--cd-muted)]"><summary className="flex min-h-11 w-fit cursor-pointer items-center gap-2 font-semibold text-[var(--cd-ink)]">{copy.courseDetails}<ChevronDown className="size-4" aria-hidden="true" /></summary><div className="max-w-3xl space-y-3 pb-3 text-base leading-7"><Markdown>{session.plan.introduction}</Markdown><p>{copy.cost}</p><p>{copy.local}</p></div></details>
+      <header className="cd-plan-title">
+        <div className="min-w-0">
+          <p>{title?.level && title.level + ' · '}{session.plan.steps.length} {fr ? 'étapes' : 'steps'}</p>
+          {onOpenSource ? <h2>{title?.title}</h2> : <h1>{title?.title}</h1>}
+        </div>
+        <div className="cd-plan-actions">
+          {library || <Link href="/apprendre?library=1"><BookOpen aria-hidden="true" />{fr ? 'Mes parcours' : 'My courses'}</Link>}
+          <button type="button" aria-label={copy.export} title={copy.export} onClick={exportCourse}>
+            <Download aria-hidden="true" /><span>{copy.export}</span>
+          </button>
+          <button type="button" aria-label={copy.newCourse} disabled={!!pending || voiceBusy} onClick={() => {
+            onNew?.()
+            setEditing(true)
+            setProfile(initialProfile)
+            setErrorCode(null)
+            window.scrollTo({ top: 0 })
+          }}><Plus aria-hidden="true" /><span>{copy.newCourse}</span><span className="cd-short">{fr ? 'Nouveau' : 'New'}</span></button>
+        </div>
       </header>
       {session.completed.length === session.plan.steps.length && <div role="status" className="rounded-xl border border-green-200 bg-green-50 p-4 text-green-900"><p className="font-semibold">{copy.done}</p><p className="mt-2 text-base leading-7">{copy.congratulations}</p></div>}
       <div data-lesson={lesson ? true : undefined} className="learning-grid grid min-w-0 items-start gap-4 lg:gap-5">
         <nav aria-label={copy.program} className="learning-program min-w-0 rounded-[var(--cd-radius-panel)] border border-[var(--cd-line)] bg-[var(--cd-paper)] p-4">
           <h3 className="mb-2 text-base font-semibold">{copy.program}</h3>
-          <p className="mb-3 text-sm text-[var(--cd-muted)]">{session.completed.length} / {session.plan.steps.length} {copy.completed}</p>
+          <p className="mb-3 text-sm text-[var(--cd-muted)]">{fr ? `${session.completed.length} sur ${session.plan.steps.length} étapes validées` : `${session.completed.length} of ${session.plan.steps.length} steps completed`}</p>
           <div className="mb-4 h-1.5 overflow-hidden rounded-full bg-[var(--cd-line)]" role="progressbar" aria-label={copy.program} aria-valuemin={0} aria-valuemax={session.plan.steps.length} aria-valuenow={session.completed.length}><div className="h-full bg-[var(--cd-brand)]" style={{ width: `${session.completed.length / session.plan.steps.length * 100}%` }} /></div>
           <div className="flex items-center gap-2">
             <button type="button" aria-expanded={programOpen} aria-controls={programId} onClick={() => setProgramOpen(value => !value)} className="learning-program-toggle flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-[var(--cd-line)] bg-white p-3 text-left text-base"><span>{session.activeStep + 1} / {session.plan.steps.length} · {programOpen ? copy.hideProgram : compact && fr ? 'Étapes' : copy.showProgram}</span><ChevronDown className={`size-5 shrink-0 ${programOpen ? 'rotate-180' : ''}`} aria-hidden="true" /></button>
             {lesson && compact && <Dialog open={tutorOpen} onOpenChange={open => {
                 setTutorOpen(open)
-                if (!open) { setReadReply(false); setVoiceBusy(false) }
+                if (!open) setVoiceBusy(false)
               }}>
                 <DialogTrigger aria-label={copy.tutorLink} className="cd-tutor-trigger cd-action"><MessageCircle className="size-5" /><span className="inline">{fr ? 'Prof' : 'Tutor'}</span></DialogTrigger>
                 <DialogContent className="cd-tutor-dialog" aria-describedby={undefined} closeLabel={copy.returnLesson} onOpenAutoFocus={event => event.preventDefault()}>
@@ -317,11 +288,11 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
           </button></li>)}</ol>
         </nav>
         <section ref={lessonRef} tabIndex={-1} aria-label={`${copy.step} ${session.activeStep + 1}`} aria-busy={!!pending} className="learning-lesson min-w-0 scroll-mt-24 rounded-[var(--cd-radius-panel)] border border-[var(--cd-line)] bg-white p-5 sm:p-8">
-          <div className="mx-auto max-w-[78ch] space-y-6">
+          <div className="mx-auto max-w-[74ch] space-y-6">
           <header><p className="text-base font-semibold text-[var(--cd-brand)]">{copy.step} {session.activeStep + 1}</p><h3 className="mt-2 break-words text-2xl font-semibold leading-snug sm:text-[28px]">{currentStep ? stepTitle(currentStep.title) : ''}</h3><div className="mt-3 text-[var(--cd-muted)]"><Markdown>{currentStep?.objective || ''}</Markdown></div></header>
-          {(errorAction !== 'coach' || coachMode === 'evaluate') && error}
+          {errorAction !== 'coach' && error}
           {!lesson ? <div className="space-y-4"><p className="text-base leading-7">{copy.emptyLesson}</p><Button type="button" disabled={(!!pending || voiceBusy)} onClick={() => void createLesson()} className={`${actionClass} gap-2`}>{pending && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden="true" />}{pending ? copy.loadingLesson : copy.start}</Button></div> : <>
-            <LearningAudio compact={compact} key={`${storageKey}:${session.activeStep}`} text={lesson.narration} summary={lesson.audioSummary} language={language} copy={copy} onUsage={refreshUsage} />
+            <LearningAudio key={`${storageKey}:${session.activeStep}`} text={lesson.narration} summary={lesson.audioSummary} language={language} copy={copy} onUsage={refreshUsage} />
             <div className="cd-lesson-text"><Markdown>{lessonText || lesson.content}</Markdown></div>
             {documentId && <div className="space-y-2 rounded-xl border border-[var(--cd-line)] bg-[var(--cd-paper)] p-4">
               {lesson.source ? <><p className="text-base font-semibold">{copy.sourceQuote}{lesson.source.page ? ` · p. ${lesson.source.page}` : ''}</p><blockquote className="text-base leading-7">« {lesson.source.quote} »</blockquote></> : <p className="text-base leading-7 text-[var(--cd-muted)]">{copy.sourceMissing}</p>}
@@ -329,10 +300,25 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
             </div>}
             <form onSubmit={event => { event.preventDefault(); void coach('evaluate') }} className="space-y-4 border-t border-[var(--cd-line)] pt-6">
               <h4 className="text-xl font-semibold">{copy.questions}</h4>
-              <ol className="list-decimal space-y-3 ps-6">{lesson.questions.map((item, index) => <li key={index}><Markdown>{item}</Markdown></li>)}</ol>
-              <label className="block text-base font-semibold">{copy.answer}<textarea required rows={4} maxLength={3000} value={session.answers[session.activeStep] || ''} disabled={(!!pending || voiceBusy)} onChange={event => setSession({ ...session, answers: { ...session.answers, [session.activeStep]: event.target.value } })} placeholder={copy.answerPlaceholder} className={fieldClass} /></label>
-              <Button type="submit" disabled={(!!pending || voiceBusy) || !(session.answers[session.activeStep] || '').trim()} className={`${actionClass} gap-2`}>{pending === 'coach' && coachMode === 'evaluate' && <Loader2 className="size-4 animate-spin" />}{copy.evaluate}</Button>
-              <p className="text-sm leading-6 text-[var(--cd-muted)]">{copy.correctionHint}</p>
+              {typeof storedAnswers === 'string' && storedAnswers.trim() && answers.length > 1 && answers[0] === storedAnswers &&
+                <p className="text-sm text-[var(--cd-muted)]">{fr ? 'Ton ancienne réponse est conservée dans le premier champ. Tu peux la répartir entre les questions.' : 'Your previous answer is in the first field. You can split it across the questions.'}</p>}
+              {lesson.questions.map((item, index) => {
+                const promptId = programId + '-question-' + index
+                return <div key={`${storageKey}:${session.activeStep}:${index}`} className="cd-practice">
+                  <div id={promptId}><span>{index + 1}</span><Markdown>{item.replace(/^\s*(?:question\s*)?\d+[.)]\s+/i, '') || item}</Markdown></div>
+                  <textarea rows={3} required aria-labelledby={promptId} value={answers[index]} maxLength={3000}
+                    placeholder={copy.answerPlaceholder} disabled={!!pending || voiceBusy}
+                    onChange={event => {
+                      const next = answers.map((value, i) => i === index ? event.target.value : value)
+                      setSession({ ...session, answers: { ...session.answers, [session.activeStep]: next } })
+                    }} />
+                </div>
+              })}
+              {answerLength > 2700 && <p role="status" className={answerLength > 3000 ? 'text-red-800' : 'text-[var(--cd-muted)]'}>
+                {answerLength} / 3000 {fr ? 'caractères pour l’ensemble des réponses, numérotation comprise.' : 'characters for all answers, including numbering.'}
+              </p>}
+              {errorAction === 'coach' && coachMode === 'evaluate' && error}
+              <Button type="submit" disabled={!!pending || voiceBusy || !canEvaluate} className={`${actionClass} gap-2`}>{pending === 'coach' && coachMode === 'evaluate' && <Loader2 className="size-4 animate-spin" />}{copy.evaluate}</Button>
               {session.assessments[session.activeStep] && <div ref={feedbackRef} tabIndex={-1} aria-label={copy.feedback} className="scroll-mt-24 space-y-3 rounded-xl border border-[var(--cd-line)] bg-[var(--cd-paper)] p-4 outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)]"><h5 className="text-base font-semibold">{copy.feedback}</h5><Markdown>{session.assessments[session.activeStep].answer}</Markdown></div>}
               {completed && <p role="status" className="flex items-start gap-2 text-base leading-7 text-green-800"><CheckCircle2 className="mt-1 size-5 shrink-0" aria-hidden="true" />{copy.passed}</p>}
             </form>

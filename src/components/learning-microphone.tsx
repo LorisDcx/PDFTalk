@@ -1,8 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, Mic, Square } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Loader2, Mic, Square, X } from 'lucide-react'
 import { encodeVoiceWav, maxVoiceSeconds } from '@/lib/learning-voice'
 import { learningError, type LearningCopy } from '@/lib/learning-copy'
 
@@ -15,8 +14,20 @@ const worklet = `class VoiceCapture extends AudioWorkletProcessor {
   } return true; }
 } registerProcessor('voice-capture', VoiceCapture);`
 
-export function LearningMicrophone({ copy, disabled, onText, onUsage, onBusy }: { copy: LearningCopy; disabled: boolean; onText: (text: string) => void; onUsage: () => void; onBusy: (busy: boolean) => void }) {
-  const [state, setState] = useState<'idle' | 'permission' | 'recording' | 'transcribing'>('idle')
+export type MicPhase = 'idle' | 'permission' | 'recording' | 'transcribing'
+type MicrophoneProps = {
+  copy: LearningCopy
+  disabled: boolean
+  onBusy: (busy: boolean) => void
+  onText: (text: string) => void
+  onPhase?: (phase: MicPhase) => void
+  onLevel?: (level: number) => void
+  voice?: boolean
+}
+
+export function LearningMicrophone({ copy, disabled, onText, onBusy, voice = false, onPhase, onLevel }: MicrophoneProps) {
+  const [state, setState] = useState<MicPhase>('idle')
+  useEffect(() => { onPhase?.(state) }, [state, onPhase])
   const [seconds, setSeconds] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const capture = useRef<Capture | null>(null)
@@ -39,6 +50,7 @@ export function LearningMicrophone({ copy, disabled, onText, onUsage, onBusy }: 
     capture.current = null
     if (timer.current) clearInterval(timer.current)
     stopTracks(value)
+    onLevel?.(0)
     if (cancel) { busy.current = false; setState('idle'); onBusy(false); return }
     setState('transcribing')
     const samples = new Float32Array(value.samples)
@@ -54,7 +66,6 @@ export function LearningMicrophone({ copy, disabled, onText, onUsage, onBusy }: 
       if (!alive.current) return
       if (!response.ok) { setError(learningError(result.code, copy)); return }
       onText(result.text)
-      onUsage()
     } catch { if (alive.current) setError(copy.micError) }
     finally { busy.current = false; if (alive.current) { setState('idle'); onBusy(false) } }
   }
@@ -80,11 +91,24 @@ export function LearningMicrophone({ copy, disabled, onText, onUsage, onBusy }: 
       const node = new AudioWorkletNode(context, 'voice-capture')
       const value: Capture = { context, stream, node, source, chunks: [], samples: 0 }
       capture.current = value
+      let voicedSamples = 0
+      let quietSamples = 0
       node.port.onmessage = event => {
         if (capture.current !== value) return
         const remaining = context!.sampleRate * maxVoiceSeconds - value.samples
         const chunk = (event.data as Float32Array).slice(0, remaining)
-        if (chunk.length) { value.chunks.push(chunk); value.samples += chunk.length }
+        if (!chunk.length) return
+        value.chunks.push(chunk)
+        value.samples += chunk.length
+        if (!voice) return
+        const volume = Math.sqrt(chunk.reduce((sum, sample) => sum + sample * sample, 0) / chunk.length)
+        onLevel?.(Math.min(1, volume * 11))
+        if (volume >= 0.012) {
+          voicedSamples += chunk.length
+          quietSamples = 0
+        } else quietSamples += chunk.length
+        // End a single spoken turn after a pause. Never reopen the microphone automatically.
+        if (voicedSamples >= value.context.sampleRate * 0.35 && quietSamples >= value.context.sampleRate * 1.7) void finish()
       }
       source.connect(node); node.connect(context.destination)
       setState('recording')
@@ -101,16 +125,19 @@ export function LearningMicrophone({ copy, disabled, onText, onUsage, onBusy }: 
       if (alive.current) { setState('idle'); onBusy(false); setError(reason instanceof DOMException && ['NotAllowedError', 'PermissionDeniedError'].includes(reason.name) ? copy.micDenied : copy.micError) }
     }
   }
-  return <div className="space-y-2">
-    <div className="flex flex-wrap gap-3">
-      {state === 'recording' ? <>
-        <Button type="button" variant="outline" onClick={() => void finish()} className="min-h-11 h-auto gap-2 whitespace-normal"><Square className="size-4 shrink-0" />{copy.micStop} · {seconds} / 60 s</Button>
-        <Button type="button" variant="ghost" onClick={() => void finish(true)} className="min-h-11">{copy.micCancel}</Button>
-      </> : <Button type="button" variant="outline" disabled={disabled || state !== 'idle'} onClick={() => void start()} className="min-h-11 h-auto gap-2 whitespace-normal">
-        {state === 'idle' ? <Mic className="size-4 shrink-0" /> : <Loader2 className="size-4 shrink-0 animate-spin" />}{state === 'permission' ? copy.micPermission : state === 'transcribing' ? copy.micLoading : copy.micStart}
-      </Button>}
-    </div>
-    {state !== 'idle' && <p role="status" className="text-base">{state === 'recording' ? copy.micRecording : state === 'permission' ? copy.micPermission : copy.micLoading}</p>}
-    {error && <p role="alert" className="text-base text-red-800">{error}</p>}
+  const recording = state === 'recording'
+  const label = recording ? (voice ? copy.send : copy.micStop)
+    : state === 'permission' ? copy.micPermission : state === 'transcribing' ? copy.micLoading : voice ? copy.speak : copy.micStart
+  return <div className="cd-mic">
+    <button type="button" className="cd-icon-button" aria-label={label} title={label} aria-pressed={recording}
+      disabled={!recording && (disabled || state !== 'idle')} onClick={() => recording ? void finish() : void start()}>
+      {recording ? <Square className="size-4" fill="currentColor" /> : state === 'idle' ? <Mic className="size-5" /> : <Loader2 className="size-5 animate-spin" />}
+    </button>
+    {recording && <>
+      <span className="tabular-nums text-sm">{seconds} s</span>
+      <button type="button" className="cd-icon-button" aria-label={copy.micCancel} title={copy.micCancel} onClick={() => void finish(true)}><X className="size-5" /></button>
+    </>}
+    {state !== 'idle' && !voice && <span className="sr-only" role="status">{recording ? copy.micRecording : label}</span>}
+    {error && <p role="alert" className="w-full text-sm text-red-800">{error}</p>}
   </div>
 }

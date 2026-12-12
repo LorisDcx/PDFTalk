@@ -1,13 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Loader2, Volume2 } from 'lucide-react'
+import { ChevronDown, Headphones, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { learningError, type LearningCopy } from '@/lib/learning-copy'
 import type { StudyLanguage } from '@/lib/study-language'
 import { LearningReader } from '@/components/learning-reader'
 
-export function LearningAudio({ text, summary, language, copy, onUsage, compact }: { compact: boolean; text: string; summary?: string; language: StudyLanguage; copy: LearningCopy; onUsage: () => void }) {
+export function LearningAudio({ text, summary, language, copy, onUsage }: { text: string; summary?: string; language: StudyLanguage; copy: LearningCopy; onUsage: () => void }) {
   const fr = language === 'fr'
   const [expanded, setExpanded] = useState(false)
   const [mode, setMode] = useState<'lesson' | 'summary'>('lesson')
@@ -63,24 +63,24 @@ export function LearningAudio({ text, summary, language, copy, onUsage, compact 
     }
   }
 
-  return <section className="cd-audio space-y-3 rounded-2xl bg-[var(--cd-paper)] px-4 py-3" aria-label={copy.aiVoice}>
-    {compact && <button type="button" className="flex min-h-11 w-full items-center gap-2 text-sm font-semibold" aria-expanded={expanded} onClick={() => {
-      if (expanded) window.dispatchEvent(new Event('cramdesk-stop-reading'))
-      setExpanded(value => !value)
-    }}><Volume2 className="size-5 text-[var(--cd-brand)]" />{fr ? 'Cours audio' : 'Audio lesson'}<ChevronDown className={`ms-auto size-4 ${expanded ? 'rotate-180' : ''}`} /></button>}
-    <div hidden={compact && !expanded}>
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      {!compact && <h4 className="me-auto flex items-center gap-2 font-semibold"><Volume2 className="size-5 shrink-0 text-[var(--cd-brand)]" aria-hidden="true" />{fr ? 'Cours audio' : 'Audio lesson'}</h4>}
+  return <section className="cd-audio" aria-label={fr ? 'Cours audio' : 'Audio lesson'}>
+    <div className="cd-audio-bar">
+      <LearningReader key={mode} text={mode === 'summary' && summary ? summary : text} language={language} copy={copy} />
       {summary && <select aria-label={copy.audioContent} value={mode} disabled={loading} onChange={event => {
         window.dispatchEvent(new Event('cramdesk-stop-reading'))
         setError(null)
         setMode(event.target.value as typeof mode)
-      }} className="min-h-11 max-w-full rounded-xl border border-[var(--cd-line)] bg-white px-2 text-sm"><option value="lesson">{copy.audioLesson}</option><option value="summary">{copy.audioSummary}</option></select>}
-      <LearningReader key={mode} text={mode === 'summary' && summary ? summary : text} language={language} copy={copy} />
+      }}><option value="lesson">{copy.audioLesson}</option><option value="summary">{copy.audioSummary}</option></select>}
+      <button type="button" className="cd-ai-options" aria-expanded={expanded} onClick={() => {
+        if (expanded) audioRef.current?.pause()
+        setExpanded(value => !value)
+      }}>
+        <Headphones className="size-4" aria-hidden="true" />{fr ? 'Audio IA' : 'AI audio'}
+        <ChevronDown className={`size-4 ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+      </button>
     </div>
-    <details>
-      <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium text-[var(--cd-brand-hover)]">{fr ? 'Voix IA et téléchargement' : 'AI voice and download'} · {url ? (fr ? 'Prêt' : 'Ready') : copy.listen.split(' · ').at(-1)}</summary>
-      <p className="mb-3 text-sm leading-6 text-[var(--cd-muted)]">{fr ? 'Voix générée par IA. Télécharge ce fichier pour le réécouter après avoir quitté la leçon.' : 'AI-generated voice. Download the file to keep it after leaving this lesson.'}</p>
+    <div className="cd-audio-extra space-y-3" hidden={!expanded}>
+      <p className="text-sm leading-6 text-[var(--cd-muted)]">{fr ? 'Voix générée par IA. Télécharge ce fichier pour le réécouter après avoir quitté la leçon.' : 'AI-generated voice. Download the file to keep it after leaving this lesson.'}</p>
     {!url && <div className="flex flex-wrap items-end gap-3">
       <label className="text-base">{copy.voice}<select value={voice} onChange={event => setVoice(event.target.value as typeof voice)} disabled={loading} className="mt-1 block min-h-11 rounded-xl border border-[var(--cd-line)] bg-white px-3"><option value="marin">Marin</option><option value="cedar">Cedar</option><option value="coral">Coral</option></select></label>
       <Button type="button" variant="outline" disabled={loading} onClick={() => void generate()} className="min-h-11 h-auto gap-2 whitespace-normal text-left">{loading && <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />}{loading ? copy.audioLoading : copy.listen}</Button>
@@ -94,7 +94,6 @@ export function LearningAudio({ text, summary, language, copy, onUsage, compact 
       </div>
     </>}
     {error && <p role="alert" className="text-base text-red-800">{error}</p>}
-    </details>
     </div>
   </section>
 }

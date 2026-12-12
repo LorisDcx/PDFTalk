@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { courseHeading, answerFields, numberedAnswers } from '../src/lib/learning-presentation.ts'
 import { courseKey, listCourses } from '../src/lib/learning-history.ts'
 import * as learning from '../src/lib/learning.ts'
 import * as formatting from '../src/lib/chat-answer-format.ts'
@@ -31,6 +32,18 @@ assert.equal(learning.learningSessionSchema.safeParse({ ...session, activeStep: 
 assert.equal(learning.learningSessionSchema.safeParse({ ...session, lessons: { 7: lesson } }).success, false)
 assert.equal(learning.learningSessionSchema.safeParse({ ...session, completed: [0, 0] }).success, false)
 assert.equal(learning.learningSessionSchema.safeParse({ ...session, activeStep: 1 }).success, false)
+assert.deepEqual(courseHeading("Comprendre l'atome : parcours jusqu'au niveau lycée", true), { title: "L'atome", level: 'Niveau lycée' })
+assert.equal(courseHeading('Les fonctions affines', true).title, 'Les fonctions affines')
+assert.equal(courseHeading('Understanding atoms — high school level', false).title, 'Atoms')
+assert.deepEqual(answerFields('1. First\n2) Second\n3: Third', 3), ['First', 'Second', 'Third'])
+assert.deepEqual(answerFields('1. First\n3. Third', 3), ['1. First\n3. Third', '', ''])
+assert.deepEqual(answerFields('Keep 2.5 in the first answer', 2), ['Keep 2.5 in the first answer', ''])
+assert.deepEqual(answerFields(undefined, 2), ['', ''])
+const draft = ['Hydrogen', 'Helium', 'Lithium']
+assert.equal(numberedAnswers(draft), '1. Hydrogen\n\n2. Helium\n\n3. Lithium')
+assert.equal(numberedAnswers(['One answer']), 'One answer')
+assert.deepEqual(learning.learningSessionSchema.parse({ ...session, answers: { 0: draft } }).answers[0], draft)
+assert.equal(learning.learningSessionSchema.safeParse({ ...session, answers: { 0: [...draft, 'extra'] } }).success, false)
 const historyKey = courseKey('one', null, 'en')
 const saved = new Map([
   [historyKey, JSON.stringify(session)],
