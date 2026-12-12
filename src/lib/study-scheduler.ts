@@ -54,7 +54,7 @@ export function studyPriority(progress: CardProgress | undefined, now = Date.now
   return 20 + difficulty + Math.min(overdueDays, 30) + Math.min(progress.lapses * 2, 12)
 }
 
-export function selectStudyCards<T extends StudyCard>(cards: T[], progress: ProgressMap, now = Date.now(), limit = 20, includeFuture = false): T[] {
+export function selectStudyCards<T extends Pick<StudyCard, 'id'>>(cards: T[], progress: ProgressMap, now = Date.now(), limit = 20, includeFuture = false): T[] {
   return cards
     .filter(card => includeFuture || isCardDue(progress[card.id], now))
     .map((card, index) => ({ card, index, priority: studyPriority(progress[card.id], now) }))

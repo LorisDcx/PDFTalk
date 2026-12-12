@@ -6,7 +6,7 @@ import { useParams, useRouter } from 'next/navigation'
 import {
   AlertCircle, ArrowLeft, BookOpenText, Check, CheckCircle2, Clock3, Copy,
   ChevronLeft, ChevronRight, ExternalLink, Eye, FileText, GripVertical,
-  Layers3, ListChecks, Loader2, Menu, MessageCircle,
+  GraduationCap, Layers3, ListChecks, Loader2, Menu, MessageCircle,
   PanelLeftClose, PanelLeftOpen, RotateCcw, X,
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
@@ -18,7 +18,7 @@ import { DocumentSidebar } from '@/components/document-sidebar'
 import { Flashcards } from '@/components/flashcards'
 import { PDFChat } from '@/components/pdf-chat'
 import { LearningWorkspace } from '@/components/learning-workspace'
-import { learnLabels } from '@/lib/learning-copy'
+import { CourseCover } from '@/components/study-art'
 import { isCourseQuestion } from '@/lib/course-question-quality'
 import { Quiz } from '@/components/quiz'
 import { Slides } from '@/components/slides'
@@ -28,11 +28,10 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { useToast } from '@/components/ui/use-toast'
 import { useLanguage } from '@/lib/i18n'
 import { createClient } from '@/lib/supabase/client'
-import { formatDate } from '@/lib/utils'
 import { cleanSummaryItem } from '@/lib/study-language'
 import type { Document, DocumentDigest, Summary } from '@/types/database'
 
-type WorkspaceView = 'summary' | 'review' | 'tools' | 'chat' | 'learn'
+type WorkspaceView = 'summary' | 'quiz' | 'cards' | 'chat' | 'learn'
 type FlashcardItem = { id: string; question: string; answer: string; sourceRef?: string }
 
 const pdfLabels = {
@@ -83,10 +82,12 @@ export default function DocumentPage() {
   const [translatedReview, setTranslatedReview] = useState<string | null>(null)
   const [translatedEasyReading, setTranslatedEasyReading] = useState<string | null>(null)
   const [flashcards, setFlashcards] = useState<FlashcardItem[]>([])
+  const [cardState, setCardState] = useState<'loading' | 'ready' | 'error'>('loading')
   const initialSourceOpened = useRef(false)
 
   useEffect(() => {
-    const stored = Number(window.localStorage.getItem('cramdesk-pdf-panel-width'))
+    let stored = 0
+    try { stored = Number(window.localStorage.getItem('cramdesk-pdf-panel-width')) } catch { return }
     if (Number.isFinite(stored) && stored >= 320 && stored <= 1200) queueMicrotask(() => setPdfPaneWidth(stored))
   }, [])
 
@@ -101,7 +102,7 @@ export default function DocumentPage() {
     const available = workspaceRef.current?.getBoundingClientRect().width || window.innerWidth
     const next = Math.round(Math.min(Math.max(width, 320), Math.max(320, available - 360)))
     setPdfPaneWidth(next)
-    window.localStorage.setItem('cramdesk-pdf-panel-width', String(next))
+    try { window.localStorage.setItem('cramdesk-pdf-panel-width', String(next)) } catch { /* Optional preference */ }
   }
 
   const loadDocument = useCallback(async () => {
@@ -155,12 +156,29 @@ export default function DocumentPage() {
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search)
-    if (query.get('view') === 'tools') {
-      queueMicrotask(() => setActiveView('tools'))
-      if (query.get('quiz') === 'cards') queueMicrotask(() => setOpenCardsQuiz(true))
-    }
-    if (query.get('view') === 'learn') queueMicrotask(() => setActiveView('learn'))
-  }, [])
+    const view = query.get('view')
+    const fromCards = view === 'tools' && query.get('quiz') === 'cards'
+    queueMicrotask(() => {
+      if (view === 'tools') setActiveView(fromCards ? 'quiz' : 'cards')
+      else if (view === 'cards' || view === 'learn' || view === 'quiz' || view === 'chat') setActiveView(view)
+      setOpenCardsQuiz(fromCards)
+    })
+  }, [documentId])
+
+  useEffect(() => {
+    if (!userId || document?.user_id !== userId || document.status !== 'completed') return
+    try { localStorage.setItem(`cramdesk-last-document:${userId}`, document.id) } catch { /* Optional on this device */ }
+  }, [document, userId])
+
+  function showView(view: WorkspaceView) {
+    setOpenCardsQuiz(false)
+    setActiveView(view)
+    const url = new URL(window.location.href)
+    url.searchParams.delete('quiz')
+    if (view === 'summary') url.searchParams.delete('view')
+    else url.searchParams.set('view', view)
+    window.history.replaceState(null, '', url)
+  }
 
   // The processing page actually checks for completion; the timer stops on unmount
   // or as soon as the status changes.
@@ -304,11 +322,11 @@ export default function DocumentPage() {
   }
 
   const views: { id: WorkspaceView; label: string; icon: typeof BookOpenText }[] = [
-    { id: 'summary', label: t('summary'), icon: BookOpenText },
-    { id: 'learn', label: learnLabels[language], icon: BookOpenText },
-    { id: 'review', label: t('risks'), icon: ListChecks },
-    { id: 'tools', label: t('studyTools'), icon: Layers3 },
-    { id: 'chat', label: t('chatTitle'), icon: MessageCircle },
+    { id: 'summary', label: language === 'fr' ? 'Fiche' : 'Notes', icon: BookOpenText },
+    { id: 'quiz', label: 'Quiz', icon: ListChecks },
+    { id: 'cards', label: language === 'fr' ? 'Cartes' : 'Cards', icon: Layers3 },
+    { id: 'learn', label: language === 'fr' ? 'Leçons' : 'Lessons', icon: GraduationCap },
+    { id: 'chat', label: 'Chat', icon: MessageCircle },
   ]
   const documentContent = summary?.source_text || summary?.easy_reading || digest?.summary.join('\n') || ''
   const pdfCopy = pdfLabels[language]
@@ -328,31 +346,29 @@ export default function DocumentPage() {
       </Sheet>
 
       <div className="min-w-0 flex-1">
-        <header className="border-b border-[#e8dedb] bg-white px-4 py-5 sm:px-8 sm:py-6">
-          <div className="w-full">
-            <div className="mb-4 flex items-center gap-2 text-sm text-[#786d72]">
-              <button type="button" className="rounded-lg p-2 text-[#5d4256] hover:bg-[#f0e8e9] lg:hidden" onClick={() => setMobileLibraryOpen(true)} aria-label={t('myDocuments')}>
-                <Menu className="size-5" />
-              </button>
-              <button type="button" className="hidden rounded-lg p-2 text-[#5d4256] hover:bg-[#f0e8e9] lg:inline-flex" onClick={() => setDesktopLibraryOpen(value => !value)} aria-label={t('myDocuments')}>
-                {desktopLibraryOpen ? <PanelLeftClose className="size-5" /> : <PanelLeftOpen className="size-5" />}
-              </button>
-              <Link href="/documents" className="inline-flex items-center gap-1.5 transition hover:text-[#b84432]"><ArrowLeft className="size-3.5" />{t('myDocuments')}</Link>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="min-w-0">
-                <h1 className="max-w-[min(720px,78vw)] truncate font-editorial text-2xl leading-tight text-[#35282d] sm:text-3xl" title={document.file_name}>{document.file_name.replace(/\.pdf$/i, '')}</h1>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#786a73]">
-                  <span>{document.pages_count} pages</span>
-                  <span>{formatDate(document.created_at)}</span>
-                  {document.document_type && <span>· {document.document_type}</span>}
-                </div>
+        <header className="border-b border-[var(--cd-line)] bg-white">
+          <div className="mx-auto max-w-[1408px] px-4 pb-5 pt-2 sm:px-8 sm:pb-6 sm:pt-4">
+            <div className="mb-2 flex items-center justify-between gap-2 text-sm text-[var(--cd-muted)]">
+              <div className="flex items-center gap-2">
+                <button type="button" className="-ml-2 grid size-11 place-items-center rounded-lg hover:bg-[var(--cd-paper)] lg:hidden" onClick={() => setMobileLibraryOpen(true)} aria-label={t('myDocuments')}>
+                  <Menu className="size-5" />
+                </button>
+                <button type="button" className="-ml-2 hidden size-11 place-items-center rounded-lg hover:bg-[var(--cd-paper)] lg:grid" onClick={() => setDesktopLibraryOpen(value => !value)} aria-expanded={desktopLibraryOpen} aria-label={t('myDocuments')}>
+                  {desktopLibraryOpen ? <PanelLeftClose className="size-5" /> : <PanelLeftOpen className="size-5" />}
+                </button>
+                <Link href="/documents" className="inline-flex min-h-11 items-center gap-1.5 hover:text-[var(--cd-brand)]"><ArrowLeft className="size-4" />{t('myDocuments')}</Link>
               </div>
-              <Button type="button" variant="outline" className="gap-2 border-[#e3d9d2] bg-white text-[#51414a] hover:bg-[#fff3eb]" onClick={togglePdf} disabled={pdfLoading}>
-                {pdfLoading ? <Loader2 className="size-4 animate-spin" /> : pdfVisible ? <X className="size-4" /> : <Eye className="size-4" />}
+              <button type="button" className="cd-outline" onClick={togglePdf} aria-pressed={pdfVisible} disabled={pdfLoading}>
+                {pdfLoading ? <Loader2 className="animate-spin" /> : pdfVisible ? <X /> : <Eye />}
                 {pdfVisible ? pdfCopy.close : t('viewPdf')}
-              </Button>
+              </button>
+            </div>
+            <div className="flex items-center gap-4">
+              <CourseCover id={document.id} />
+              <div className="min-w-0">
+                <h1 className="cd-heading line-clamp-2" title={document.file_name}>{document.file_name.replace(/\.pdf$/i, '')}</h1>
+                <p className="cd-meta mt-1">{document.pages_count} {document.pages_count === 1 ? 'page' : 'pages'} · {new Intl.DateTimeFormat(language, { dateStyle: 'medium' }).format(new Date(document.created_at))}</p>
+              </div>
             </div>
           </div>
         </header>
@@ -386,41 +402,35 @@ export default function DocumentPage() {
               <button type="button" onClick={() => setMobilePane('pdf')} aria-pressed={mobilePane === 'pdf'} className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold ${mobilePane === 'pdf' ? 'bg-white text-[var(--cd-ink)] shadow-sm' : 'text-[var(--cd-muted)]'}`}>{pdfCopy.pdf}</button>
             </div>
           </div>
-          <div ref={workspaceRef} className={pdfVisible ? 'flex w-full min-w-0 items-start' : 'w-full min-w-0'} style={{ '--document-pdf-width': `${pdfPaneWidth}px` } as React.CSSProperties}>
-            <div className={`${pdfVisible ? (mobilePane === 'pdf' ? 'hidden md:block' : 'block') : 'block'} min-w-0 flex-1 px-4 pb-14 sm:px-8`}>
-            <nav aria-label={t('documentAnalysis')} className="flex gap-1 overflow-x-auto border-b border-[#e8dedb]">
+          <div ref={workspaceRef} className={pdfVisible ? 'flex w-full min-w-0 items-start' : 'mx-auto w-full min-w-0 max-w-[1408px]'} style={{ '--document-pdf-width': `${pdfPaneWidth}px` } as React.CSSProperties}>
+            <div className={`${pdfVisible ? (mobilePane === 'pdf' ? 'hidden md:block' : 'block') : 'block'} cd-studio min-w-0 flex-1 px-4 pb-14 sm:px-8`}>
+            <nav aria-label={t('documentAnalysis')} className="cd-tabs">
               {views.map(view => <button
                 key={view.id}
                 type="button"
                 aria-current={activeView === view.id ? 'page' : undefined}
-                onClick={() => setActiveView(view.id)}
-                className={`group relative flex min-h-14 shrink-0 items-center gap-2 px-3 text-sm font-semibold transition-colors sm:px-4 ${activeView === view.id ? 'text-[#b84432]' : 'text-[#82787b] hover:text-[#3c2938]'}`}
+                onClick={() => showView(view.id)}
               >
-                <view.icon className="size-4" />
+                <view.icon className="size-[18px]" aria-hidden="true" />
                 {view.label}
-                {activeView === view.id && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-[#b84432]" />}
               </button>)}
             </nav>
 
-            <div className="pt-6">
-              <div className="min-w-0">
-                {activeView === 'summary' && <div className="space-y-6">
+            <div className="cd-course-grid" data-sheet={activeView === 'summary'}>
+                {activeView === 'summary' && <div className="min-w-0 space-y-5">
                   {summary?.source_text?.includes('[PARTIAL EXCERPTS') && <p role="status" className="rounded-xl border border-[#e6c9b5] bg-[#fff3e9] p-4 text-base leading-6 text-[#643f32]">{language === 'fr' ? 'Ce document est long : la synthèse utilise des extraits de chaque page. Vérifie les passages importants dans le PDF et pose des questions ciblées.' : 'This document is long: the summary uses excerpts from every page. Check important passages in the PDF and ask focused questions.'}</p>}
                   {summary?.source_text?.includes('[[SOURCE_GAPS]]') && <p role="status" className="rounded-xl border border-[#e6c9b5] bg-[#fff3e9] p-4 text-base leading-6 text-[#643f32]">{language === 'fr' ? 'Certaines pages semblent contenir des images ou des scans : leur texte peut manquer dans cette analyse.' : 'Some pages appear to contain images or scans, so their text may be missing from this analysis.'}</p>}
                   {regenerationError && <p role="alert" className="rounded-xl border border-[#e8c9bd] bg-[#fff6f1] p-4 text-base leading-6 text-[#863c2c]">{regenerationError === 'access' ? t('accessExpired') : t('regenerateStudyNotesError')}</p>}
                   <section className="rounded-2xl border border-[#e9dfda] bg-white p-5 sm:p-8">
-                    <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-[#eee6e0] pb-5">
-                      <div>
-                        <h2 className="font-editorial text-2xl text-[#2c1d2b] sm:text-3xl">{t('atGlance')}</h2>
-                        <p className="mt-1 max-w-2xl text-sm leading-6 text-[#776b73]">{t('summaryDesc')}</p>
-                      </div>
+                    <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cd-line)] pb-3">
+                      <h2 className="cd-heading">{language === 'fr' ? 'Synthèse' : 'Summary'}</h2>
                       <div className="flex items-center gap-1">
                         <TranslateButton content={digest.summary.join('\n\n')} onTranslate={text => setTranslatedSummary(text.split('\n\n').filter(Boolean))} />
-                        <Button type="button" size="icon" variant="ghost" aria-label={t('copySummary')} onClick={() => void copyText((translatedSummary || digest.summary).join('\n'))}><Copy className="size-4" /></Button>
+                        <Button type="button" size="icon" variant="ghost" className="size-11" aria-label={t('copySummary')} onClick={() => void copyText((translatedSummary || digest.summary).join('\n'))}><Copy className="size-4" /></Button>
                       </div>
                     </div>
                     {(translatedSummary || digest.summary).length > 0 && <div className="max-w-3xl">
-                      <p className="font-editorial text-[clamp(1.4rem,3vw,2rem)] leading-snug text-[#35282d]">{cleanSummaryItem((translatedSummary || digest.summary)[0])}</p>
+                      <p className="font-editorial text-[clamp(1.3rem,3cqw,1.75rem)] leading-snug text-[#35282d]">{cleanSummaryItem((translatedSummary || digest.summary)[0])}</p>
                     </div>}
                     {(translatedSummary || digest.summary).length > 1 && <div className="mt-8 border-t border-[#eee6e0] pt-7">
                       <h3 className="text-base font-bold text-[#3d3033]">{t('keyIdeas')}</h3>
@@ -460,12 +470,13 @@ export default function DocumentPage() {
                       <button type="button" onClick={() => void openPdf()} className="mt-7 inline-flex min-h-11 items-center gap-2 text-sm font-bold text-[#a44331] hover:underline"><Eye className="size-4" />{language === 'fr' ? 'Vérifier dans le PDF' : 'Check the PDF'}</button>
                     </div>
                   </details>}
-                </div>}
-
-                {activeView === 'review' && <div className="space-y-6">
-                  <section className="rounded-[1.4rem] border border-[#e9dfda] bg-[#fffefd] p-6 sm:p-9">
+                  <details className="cd-panel group">
+                    <summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 font-semibold sm:px-8">
+                      {t('risks')}<ChevronRight className="size-5 group-open:rotate-90" />
+                    </summary>
+                    <section className="border-t border-[var(--cd-line)] p-5 sm:p-8">
                     <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-                      <div><p className="mb-2 text-xs font-bold uppercase tracking-[.18em] text-[#8e5973]">{t('documentAnalysis')}</p><h2 className="font-editorial text-3xl sm:text-4xl">{t('risksIdentified')}</h2></div>
+                      <h2 className="cd-heading">{t('risks')}</h2>
                       <TranslateButton content={[...digest.risks.map(item => `${item.title}: ${item.description}`), ...digest.questions].join('\n\n')} onTranslate={setTranslatedReview} />
                     </div>
                     {translatedReview ? <div className="space-y-4"><Button size="sm" variant="outline" onClick={() => setTranslatedReview(null)}>{t('showOriginal')}</Button><p className="whitespace-pre-wrap leading-7 text-[#4f4050]">{translatedReview}</p></div> : digest.risks.length ? <div className={`grid gap-3 ${pdfVisible ? '' : 'sm:grid-cols-2'}`}>
@@ -485,15 +496,18 @@ export default function DocumentPage() {
                     <div className="mb-6 flex items-center gap-3"><Clock3 className="size-5 text-[#87516f]" /><h2 className="font-editorial text-2xl sm:text-3xl">{t('suggestedActions')}</h2></div>
                     <ul className="space-y-3">{digest.actions.map((action, index) => <li key={index} className="flex items-start gap-3 text-sm leading-6 text-[#4f4050]"><Check className="mt-1 size-4 shrink-0 text-[#68856d]" />{action.action}</li>)}</ul>
                   </section>}
+                  </details>
                 </div>}
 
-                {activeView === 'tools' && <section className="py-2">
-                  <div className={`grid gap-4 ${pdfVisible ? '' : 'md:grid-cols-2'}`}>
-                    <Flashcards documentId={document.id} onFlashcardsChange={setFlashcards} />
-                    <section className="rounded-2xl border border-[var(--cd-line)] bg-white p-5 sm:p-6" aria-labelledby="document-quiz-title"><div className="flex items-start gap-3"><span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#fff0e6] text-[var(--cd-brand)]"><ListChecks className="size-5" /></span><div><h3 id="document-quiz-title" className="font-editorial text-2xl text-[var(--cd-ink)]">{t('quizMode')}</h3><p className="mt-1 text-base leading-6 text-[var(--cd-muted)]">{t('quizModeDesc')}</p></div></div><div className="mt-5"><Quiz documentId={document.id} flashcards={flashcards} openFromCards={openCardsQuiz} onAutoOpen={() => setOpenCardsQuiz(false)} /></div></section>
-                    <section className="rounded-2xl border border-[var(--cd-line)] bg-white p-5 sm:p-6" aria-labelledby="document-slides-title"><div className="flex items-start gap-3"><span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#fff0e6] text-[var(--cd-brand)]"><Layers3 className="size-5" /></span><div><h3 id="document-slides-title" className="font-editorial text-2xl text-[var(--cd-ink)]">{t('slides')}</h3><p className="mt-1 text-base leading-6 text-[var(--cd-muted)]">{t('slidesDesc')}</p></div></div><div className="mt-5"><Slides documentId={document.id} documentContent={documentContent} documentName={document.file_name} /></div></section>
-                  </div>
-                </section>}
+                <div hidden={activeView !== 'cards'} className="cd-tool">
+                  <Flashcards key={document.id} documentId={document.id} onFlashcardsChange={setFlashcards} onStateChange={setCardState} />
+                </div>
+                <div hidden={activeView !== 'summary' && activeView !== 'quiz'} className="cd-tool cd-practice">
+                  <Quiz key={document.id} documentId={document.id} flashcards={flashcards} cardState={cardState} onViewCards={() => showView('cards')} openFromCards={openCardsQuiz} onAutoOpen={() => setOpenCardsQuiz(false)} />
+                  {activeView === 'summary' && <div className="mt-4">
+                    <Slides key={document.id} documentId={document.id} />
+                  </div>}
+                </div>
 
                 {activeView === 'learn' && <section className="space-y-4">
                   <LearningWorkspace key={`${userId}:${document.id}:${language}`} userId={userId} documentId={document.id} documentName={document.file_name} onOpenSource={page => void openPdf(page)} />
@@ -502,8 +516,6 @@ export default function DocumentPage() {
                 {activeView === 'chat' && <section className="space-y-4">
                   <PDFChat documentId={document.id} documentContent={documentContent} documentName={document.file_name} onOpenSource={page => void openPdf(page)} />
                 </section>}
-              </div>
-
             </div>
             </div>
             {pdfVisible && <aside aria-label={pdfCopy.pdf} className={`${mobilePane === 'study' ? 'hidden md:flex' : 'flex'} document-pdf-pane relative min-w-0 flex-col border-l border-[var(--cd-line)] bg-white md:sticky md:top-16 md:h-[calc(100dvh-4rem)]`}>

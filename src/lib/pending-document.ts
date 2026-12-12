@@ -21,9 +21,11 @@ async function withStore<T>(
   return new Promise((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, mode)
     const request = operation(transaction.objectStore(STORE_NAME))
-    request.onsuccess = () => resolve(request.result)
+    let result: T
+    request.onsuccess = () => { result = request.result }
     request.onerror = () => reject(request.error)
-    transaction.oncomplete = () => database.close()
+    transaction.oncomplete = () => { database.close(); resolve(result) }
+    transaction.onabort = () => { database.close(); reject(transaction.error) }
     transaction.onerror = () => { database.close(); reject(transaction.error) }
   })
 }

@@ -4,11 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth } from '@/components/auth-provider'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/components/ui/use-toast'
 import { PLANS, PlanId } from '@/lib/plans'
-import { Loader2, Check, Crown } from 'lucide-react'
+import { Loader2, Check } from 'lucide-react'
 import { getTrialDaysRemaining, isTrialExpired } from '@/lib/utils'
 import { useLanguage } from '@/lib/i18n'
 
@@ -19,21 +17,34 @@ export default function BillingPage() {
   const searchParams = useSearchParams()
   const { toast } = useToast()
   const { t, language } = useLanguage()
+  const fr = language === 'fr'
+  const [unavailable, setUnavailable] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const handledRedirect = useRef(false)
+
+  useEffect(() => {
+    if (!user || profile) return
+    const timer = setTimeout(() => setUnavailable(true), 5000)
+    return () => clearTimeout(timer)
+  }, [user, profile])
+
+  const retryProfile = async () => {
+    setIsLoading('profile')
+    try { await refreshProfile() }
+    catch { setUnavailable(true) }
+    finally { setIsLoading(null) }
+  }
 
   // Handle success/canceled from Stripe redirect
   useEffect(() => {
-    if (handledRedirect.current) return
+    if (handledRedirect.current || !user) return
     const success = searchParams.get('success')
     const canceled = searchParams.get('canceled')
     
     if (success === 'true') {
       handledRedirect.current = true
       void refreshProfile().catch(error => console.error('Billing profile refresh failed:', error))
-      toast({
-        title: t('paymentSuccess'),
-        description: t('paymentSuccessDesc'),
-      })
+      queueMicrotask(() => setConfirming(true))
       // Clean URL
       router.replace('/billing')
     } else if (canceled === 'true') {
@@ -45,7 +56,18 @@ export default function BillingPage() {
       })
       router.replace('/billing')
     }
-  }, [searchParams, refreshProfile, toast, router, t])
+  }, [searchParams, refreshProfile, toast, router, t, user])
+
+  useEffect(() => {
+    if (!confirming) return
+    if (profile?.subscription_status === 'active') {
+      queueMicrotask(() => setConfirming(false))
+      toast({ title: t('paymentSuccess'), description: t('paymentSuccessDesc') })
+      return
+    }
+    const timer = setTimeout(() => { void refreshProfile().catch(() => undefined) }, 3500)
+    return () => clearTimeout(timer)
+  }, [confirming, profile?.subscription_status, refreshProfile, t, toast])
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -75,7 +97,7 @@ export default function BillingPage() {
           title: t('planSwitched'),
           description: t('planSwitchedDesc'),
         })
-        refreshProfile()
+        await retryProfile()
         return
       }
 
@@ -148,150 +170,73 @@ export default function BillingPage() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#fffaf5] px-4 py-8 text-[#33252b] sm:px-6 lg:px-8">
+    <div className="cd-page">
       <div className="mx-auto max-w-6xl">
-      <div className="mb-9">
-        <p className="mb-2 text-[11px] font-bold uppercase tracking-[.2em] text-[#b45438]">{t('billing')}</p>
-        <h1 className="font-editorial text-4xl leading-tight sm:text-5xl">{t('billingTitle')}</h1>
-        <p className="mt-3 max-w-2xl text-sm leading-6 text-[#776d78]">{t('billingSubtitle')}</p>
-      </div>
+        <h1 className="cd-title mb-6">{t('billingTitle')}</h1>
+        <section className="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-[var(--cd-radius-panel)] border border-[#efd6c0] bg-[var(--cd-wash)] p-5 sm:px-7" aria-live="polite">
+          {confirming || !profile ? <>
+            <p>{confirming ? (fr ? 'En attente de confirmation de ton abonnement.' : 'Waiting for subscription confirmation.') :
+              unavailable ? (fr ? 'Impossible de vérifier ton abonnement pour le moment.' : 'Unable to check your subscription right now.') :
+              (fr ? 'Vérification de ton abonnement…' : 'Checking your subscription…')}</p>
+            {(unavailable || confirming) && <button className="cd-outline" onClick={retryProfile} disabled={!!isLoading}>
+              {isLoading && <Loader2 className="animate-spin" />}{fr ? 'Actualiser' : 'Refresh'}
+            </button>}
+          </> : <>
+            <p className="text-lg font-semibold">
+              {hasActiveSubscription ? `${t('currentPlan')} · ${getPlanName(profile.current_plan)}` :
+                profile.subscription_status === 'past_due' ? (fr ? 'Paiement à régulariser' : 'Payment overdue') :
+                isInTrial ? t(trialDays === 1 ? 'trialDayRemainingLabel' : 'trialDaysRemainingLabel').replace('{count}', new Intl.NumberFormat(language).format(trialDays)) :
+                profile.subscription_status === 'trialing' ? (fr ? 'Ton essai est terminé' : 'Your trial has ended') :
+                (fr ? 'Aucun abonnement actif' : 'No active subscription')}
+            </p>
+            {(hasActiveSubscription || profile.subscription_status === 'past_due') &&
+              <Button variant="outline" className="cd-outline" onClick={handleManageSubscription} disabled={!!isLoading}>
+                {isLoading === 'manage' && <Loader2 className="animate-spin" />}{fr ? 'Gérer mon abonnement' : t('manageSubscription')}
+              </Button>}
+          </>}
+        </section>
 
-      {/* Current Status */}
-      <Card className="mb-9 overflow-hidden rounded-[1.5rem] border-[#b84432] bg-[#b84432] text-white shadow-[0_20px_45px_-30px_rgba(75,40,67,.6)]">
-        <CardContent className="p-6 sm:p-8">
-          <div className="flex flex-wrap items-center justify-between gap-5">
-            <div>
-              <p className="mb-2 text-[11px] font-bold uppercase tracking-[.18em] text-[#ead3e3]">{t('currentPlan')}</p>
-              <h2 className="font-editorial text-2xl leading-snug sm:text-3xl">
-                {hasActiveSubscription ? (
-                  <>{t('youAreOnPlan')} {getPlanName(profile.current_plan)}</>
-                ) : isInTrial ? (
-                  <>{t(trialDays === 1 ? 'trialDayRemainingLabel' : 'trialDaysRemainingLabel').replace('{count}', new Intl.NumberFormat(language).format(trialDays))}</>
-                ) : (
-                  t('trialHasExpired')
-                )}
+        <div className="grid gap-5 lg:grid-cols-3">
+          {(Object.entries(PLANS) as [PlanId, typeof PLANS[PlanId]][]).map(([planId, plan]) => {
+            const current = hasActiveSubscription && getPlanName(profile.current_plan) === plan.name
+            const featured = planId === 'student' && !hasActiveSubscription
+            return <section key={planId} className={`cd-panel flex flex-col p-6 ${featured ? 'ring-2 ring-[var(--cd-brand)]' : ''}`}>
+              <h2 className="flex items-center justify-between gap-2 text-xl font-semibold">
+                {plan.name}
+                {featured && <span className="text-sm text-[var(--cd-brand-hover)]">{t('mostPopular')}</span>}
               </h2>
-            </div>
-            {hasActiveSubscription && (
-              <Button variant="outline" className="min-h-11 border-white/30 bg-white text-[#b84432] hover:bg-[#fff2e9]" onClick={handleManageSubscription} disabled={isLoading === 'manage'}>
-                {isLoading === 'manage' ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  t('manageSubscription')
-                )}
+              <p className="cd-meta mt-3">
+                <span className="cd-heading text-[var(--cd-ink)]">{new Intl.NumberFormat(language, { style: 'currency', currency: 'EUR' }).format(plan.price)}</span>
+                {t('perMonth')}
+              </p>
+              <p className="my-5 border-y border-[var(--cd-line)] py-4 font-semibold">
+                {new Intl.NumberFormat(language).format(plan.pagesPerMonth)} {t('pagesPerMonth')}
+              </p>
+              <ul className="mb-6 flex-1 space-y-3">
+                {[...plan.featureKeys.filter(key => !key.startsWith('planFeaturePages')).map(key => t(key)),
+                  t('humanizerCreditsPerMonth').replace('{count}', new Intl.NumberFormat(language).format(plan.humanizerCredits)),
+                ].map(feature => <li key={feature} className="flex items-start gap-2 text-sm leading-5">
+                  <Check className="mt-0.5 size-4 shrink-0 text-[#497257]" aria-hidden />{feature}
+                </li>)}
+              </ul>
+              <Button className={featured ? 'cd-action' : 'cd-outline'} variant={featured ? 'default' : 'outline'}
+                disabled={!profile || confirming || current || !!isLoading || profile.subscription_status === 'past_due'}
+                onClick={() => handleSubscribe(planId)}>
+                {isLoading === planId && <Loader2 className="animate-spin" />}
+                {current ? t('currentPlanBadge') : hasActiveSubscription ? (fr ? `Passer à ${plan.name}` : `Switch to ${plan.name}`) : t('subscribe')}
               </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Pricing Cards */}
-      <div className="grid gap-5 md:grid-cols-3">
-        {(Object.entries(PLANS) as [PlanId, typeof PLANS[PlanId]][]).map(([planId, plan]) => {
-          // Map old plan IDs to new ones for comparison
-          const oldToNewPlanMap: Record<string, string> = {
-            'basic': 'starter', 'growth': 'student', 'pro': 'graduate', 'intense': 'graduate'
-          }
-          const currentPlanMapped = profile?.current_plan ? (oldToNewPlanMap[profile.current_plan] || profile.current_plan) : null
-          const isCurrentPlan = currentPlanMapped === planId && hasActiveSubscription
-          const isPopular = planId === 'student'
-
-          return (
-            <Card key={planId} className={`relative flex flex-col rounded-[1.5rem] p-1 ${isPopular ? 'border-[#b84432] bg-[#b84432] text-white shadow-[0_22px_45px_-28px_rgba(76,33,64,.6)]' : 'border-[#ead9cf] bg-white text-[#33252b] shadow-sm'}`}>
-              {isPopular && (
-                <div className="absolute -top-3 right-5">
-                  <Badge className="border-white/20 bg-[#ffe0d1] text-[#b84432] hover:bg-[#ffe0d1]">{t('mostPopular')}</Badge>
-                </div>
-              )}
-              <CardHeader>
-                <CardTitle className="flex items-center justify-between text-lg">
-                  {plan.name}
-                  {isCurrentPlan && <Crown className={`h-5 w-5 ${isPopular ? 'text-white' : 'text-[#b84432]'}`} />}
-                </CardTitle>
-                <CardDescription className={isPopular ? 'text-[#f0d5ca]' : 'text-[#776d78]'}>
-                  <span className={`font-editorial text-4xl ${isPopular ? 'text-white' : 'text-[#33252b]'}`}>{new Intl.NumberFormat(language, { style: 'currency', currency: 'EUR' }).format(plan.price)}</span>
-                  <span className="ml-1">{t('perMonth')}</span>
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex-1">
-                {/* Pages highlight */}
-                {(() => {
-                  const displayLimit = new Intl.NumberFormat(language).format(plan.pagesPerMonth)
-                  return (
-                    <div className={`mb-3 rounded-xl border p-3 text-center ${isPopular ? 'border-white/20 bg-white/10' : 'border-[#efdcd0] bg-[#fff2e9]'}`}>
-                      <span className={`font-editorial text-3xl ${isPopular ? 'text-white' : 'text-[#b84432]'}`}>{displayLimit}</span>
-                      <span className={`ml-1 text-sm ${isPopular ? 'text-[#f0d5ca]' : 'text-[#776d78]'}`}>{t('pagesPerMonth')}</span>
-                    </div>
-                  )
-                })()}
-
-                {/* Humanizer credits */}
-                <div className={`mb-5 rounded-xl border p-3 text-center ${isPopular ? 'border-white/20 bg-white/10' : 'border-[#efdcd0] bg-[#fbf8fa]'}`}>
-                  <span className={`text-sm font-semibold ${isPopular ? 'text-white' : 'text-[#33252b]'}`}>
-                    {t('humanizerCreditsPerMonth').replace('{count}', new Intl.NumberFormat(language).format(plan.humanizerCredits))}
-                  </span>
-                </div>
-                
-                <ul className="space-y-3">
-                  {plan.featureKeys.map((featureKey, i) => (
-                    <li key={i} className="flex items-start gap-2 text-sm">
-                      <Check className={`mt-0.5 h-4 w-4 shrink-0 ${isPopular ? 'text-[#edcedf]' : 'text-[#718d6d]'}`} />
-                      <span>{t(featureKey)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-              <CardFooter>
-                <Button 
-                  className={`min-h-11 w-full ${isPopular ? 'bg-white text-[#b84432] hover:bg-[#ffebe1]' : 'border-[#e4c4b6] bg-white text-[#b84432] hover:bg-[#ffebe1]'}`}
-                  variant={isPopular ? 'default' : 'outline'}
-                  disabled={isCurrentPlan || isLoading === planId}
-                  onClick={() => handleSubscribe(planId)}
-                >
-                  {isLoading === planId ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : isCurrentPlan ? (
-                    t('currentPlanBadge')
-                  ) : (
-                    t('subscribe')
-                  )}
-                </Button>
-              </CardFooter>
-            </Card>
-          )
-        })}
-      </div>
-
-      {/* FAQ */}
-      <div className="mt-14">
-        <h2 className="font-editorial mb-6 text-3xl">{t('faqTitle')}</h2>
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="rounded-[1.2rem] border border-[#ead9cf] bg-white p-5">
-            <h3 className="mb-2 font-semibold">{t('faqUpgrade')}</h3>
-            <p className="text-sm leading-6 text-[#776d78]">
-              {t('faqUpgradeAnswer')}
-            </p>
-          </div>
-          <div className="rounded-[1.2rem] border border-[#ead9cf] bg-white p-5">
-            <h3 className="mb-2 font-semibold">{t('faqExceed')}</h3>
-            <p className="text-sm leading-6 text-[#776d78]">
-              {t('faqExceedAnswer')}
-            </p>
-          </div>
-          <div className="rounded-[1.2rem] border border-[#ead9cf] bg-white p-5">
-            <h3 className="mb-2 font-semibold">{t('faqCancel')}</h3>
-            <p className="text-sm leading-6 text-[#776d78]">
-              {t('faqCancelAnswer')}
-            </p>
-          </div>
-          <div className="rounded-[1.2rem] border border-[#ead9cf] bg-white p-5">
-            <h3 className="mb-2 font-semibold">{t('faqRefunds')}</h3>
-            <p className="text-sm leading-6 text-[#776d78]">
-              {t('faqRefundsAnswer')}
-            </p>
-          </div>
+            </section>
+          })}
         </div>
-      </div>
+
+        <h2 className="cd-heading mb-4 mt-10">{t('faqTitle')}</h2>
+        <div className="divide-y divide-[var(--cd-line)]">
+          {(['faqUpgrade', 'faqExceed', 'faqCancel', 'faqRefunds'] as const).map(question =>
+            <details key={question}>
+              <summary className="cursor-pointer py-4 font-semibold">{t(question)}</summary>
+              <p className="max-w-3xl pb-5 leading-7 text-[var(--cd-muted)]">{t(`${question}Answer` as const)}</p>
+            </details>)}
+        </div>
       </div>
     </div>
   )

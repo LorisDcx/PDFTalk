@@ -9,7 +9,6 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -76,12 +75,17 @@ const WRITING_CONFIGS: Record<WritingType, WritingConfig> = {
 }
 
 export default function WriterPage() {
-  const { user } = useAuth()
-  const { t } = useLanguage()
+  const { user, isLoading: authLoading } = useAuth()
+  const { t, language } = useLanguage()
+  const c = language === 'fr'
+    ? { text: 'Entre le texte à reformuler.', subject: 'Entre un sujet.', comment: 'Entre le texte à commenter.', failed: 'La génération a échoué. Réessaie dans un instant.', copied: 'Le texte a été copié dans le presse-papier.', copyError: 'La copie a échoué. Sélectionne le texte pour le copier.', credits: 'Crédits de reformulation restants', month: 'ce mois-ci', loading: 'Chargement des crédits…' }
+    : { text: 'Enter the text to rewrite.', subject: 'Enter a subject.', comment: 'Enter the text to analyse.', failed: 'Generation failed. Try again shortly.', copied: 'The text was copied to your clipboard.', copyError: 'Copy failed. Select the text to copy it.', credits: 'Rewriting credits remaining', month: 'this month', loading: 'Loading credits…' }
   const router = useRouter()
   const { toast } = useToast()
 
-  const [mounted, setMounted] = useState(false)
+  const [creditError, setCreditError] = useState(false)
+  const [creditAttempt, setCreditAttempt] = useState(0)
+  const [drafts, setDrafts] = useState<Partial<Record<WritingType, { subject: string; thesis: string; inputText: string; result: string }>>>({})
   const [activeType, setActiveType] = useState<WritingType>('dissertation')
   const [subject, setSubject] = useState('')
   const [thesis, setThesis] = useState('')
@@ -94,31 +98,33 @@ export default function WriterPage() {
   const [humanizerCreditsLimit, setHumanizerCreditsLimit] = useState<number | null>(null)
 
   useEffect(() => {
-    let active = true
-    queueMicrotask(() => { if (active) setMounted(true) })
-    return () => { active = false }
-  }, [])
+    if (!authLoading && !user) router.replace('/login')
+  }, [authLoading, router, user])
 
   useEffect(() => {
+    let current = true
     const fetchCredits = async () => {
       if (!user) return
       try {
         const res = await fetch('/api/writer/credits')
         const data = await res.json()
+        if (!current) return
         if (res.ok && data?.creditsRemaining !== undefined) {
           setHumanizerCreditsRemaining(data.creditsRemaining)
           setHumanizerCreditsLimit(data.creditsLimit)
-        }
+        } else setCreditError(true)
       } catch (err) {
+        if (current) setCreditError(true)
         console.error('Failed to load humanizer credits', err)
       }
     }
-    fetchCredits()
-  }, [user])
+    void fetchCredits()
+    return () => { current = false }
+  }, [user, creditAttempt])
 
   const config = WRITING_CONFIGS[activeType]
 
-  if (!mounted) {
+  if (authLoading || !user) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -128,20 +134,19 @@ export default function WriterPage() {
 
   const handleGenerate = async () => {
     if (activeType === 'humanize' && !inputText.trim()) {
-      toast({ title: 'Erreur', description: 'Veuillez entrer un texte à humaniser', variant: 'destructive' })
+      toast({ title: t('error'), description: c.text, variant: 'destructive' })
       return
     }
     if (activeType === 'dissertation' && !subject.trim()) {
-      toast({ title: 'Erreur', description: 'Veuillez entrer un sujet', variant: 'destructive' })
+      toast({ title: t('error'), description: c.subject, variant: 'destructive' })
       return
     }
     if (activeType === 'commentaire' && !inputText.trim()) {
-      toast({ title: 'Erreur', description: 'Veuillez entrer le texte à commenter', variant: 'destructive' })
+      toast({ title: t('error'), description: c.comment, variant: 'destructive' })
       return
     }
 
     setIsGenerating(true)
-    setResult('')
 
     try {
       const response = await fetch('/api/writer', {
@@ -159,7 +164,7 @@ export default function WriterPage() {
       const data = await response.json()
 
       if (!response.ok) {
-        throw new Error(data.error || 'Erreur de génération')
+        throw new Error(language === 'fr' ? data.error || c.failed : c.failed)
       }
 
       setResult(data.content)
@@ -173,8 +178,8 @@ export default function WriterPage() {
       }
     } catch (error: unknown) {
       toast({
-        title: 'Erreur',
-        description: error instanceof Error ? error.message : 'Échec de la génération',
+        title: t('error'),
+        description: error instanceof Error ? error.message : c.failed,
         variant: 'destructive'
       })
     } finally {
@@ -183,46 +188,38 @@ export default function WriterPage() {
   }
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(result)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-    toast({ title: 'Copié !', description: 'Le texte a été copié dans le presse-papier' })
+    try {
+      await navigator.clipboard.writeText(result)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+      toast({ title: t('copied'), description: c.copied })
+    } catch { toast({ title: t('error'), description: c.copyError, variant: 'destructive' }) }
   }
 
-  const resetForm = () => {
-    setSubject('')
-    setThesis('')
-    setInputText('')
-    setResult('')
-  }
-
-  if (!user) {
-    router.push('/login')
-    return null
+  function switchEditor(type: WritingType) {
+    if (type === activeType || isGenerating) return
+    setDrafts(previous => ({ ...previous, [activeType]: { subject, thesis, inputText, result } }))
+    setActiveType(type)
+    setSubject(drafts[type]?.subject || '')
+    setThesis(drafts[type]?.thesis || '')
+    setInputText(drafts[type]?.inputText || '')
+    setResult(drafts[type]?.result || '')
+    setCopied(false)
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#fffaf5] px-4 py-8 text-[#33252b] sm:px-6 lg:px-8">
+    <div className="cd-page">
       <div className="mx-auto max-w-6xl">
-      {/* Header */}
-      <div className="mb-9 flex items-start gap-4">
-        <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-[#b84432]">
-          <PenTool className="h-6 w-6 text-white" />
-        </div>
-        <div>
-          <p className="mb-1 text-[11px] font-bold uppercase tracking-[.2em] text-[#b45438]">{t('studyTools')}</p>
-          <h1 className="font-editorial text-4xl leading-tight sm:text-5xl">{t('writerTitle')}</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-[#776d78]">
-            {t('writerSubtitle')}
-          </p>
-        </div>
-      </div>
+      <header className="mb-6">
+        <h1 className="cd-title">{t('writerTitle')}</h1>
+        <p className="cd-meta mt-3 max-w-2xl">{t('writerSubtitle')}</p>
+      </header>
 
       <div className="grid items-start gap-6 lg:grid-cols-2">
         {/* Left Panel - Input */}
         <div className="flex min-w-0 flex-col gap-5">
           {/* Type Selection */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="flex flex-wrap gap-2">
             {(Object.keys(WRITING_CONFIGS) as WritingType[]).map((type) => {
               const cfg = WRITING_CONFIGS[type]
               return (
@@ -230,15 +227,16 @@ export default function WriterPage() {
                   key={type}
                   type="button"
                   className={cn(
-                    "rounded-[1.2rem] border p-4 text-left transition-colors",
+                    "flex min-h-11 items-center gap-2 rounded-xl border px-3 text-left transition-colors",
                     activeType === type
-                      ? "border-[#b895ad] bg-[#f6edf3] text-[#4d2c43]"
+                      ? "border-[var(--cd-brand)] bg-[var(--cd-wash)] text-[var(--cd-brand-hover)]"
                       : "border-[#ead9cf] bg-white hover:border-[#c6a8bd]"
                   )}
                   aria-pressed={activeType === type}
-                  onClick={() => { setActiveType(type); resetForm() }}
+                  disabled={isGenerating}
+                  onClick={() => switchEditor(type)}
                 >
-                  <span className={cn("mb-3 flex size-9 items-center justify-center rounded-xl", activeType === type ? "bg-[#b84432] text-white" : "bg-[#f4eef2] text-[#805e76]")}>{cfg.icon}</span>
+                  <span aria-hidden="true" className="[&>svg]:size-4">{cfg.icon}</span>
                   <span className="block text-sm font-semibold">{t(type === 'dissertation' ? 'dissertation' : type === 'commentaire' ? 'commentaire' : 'humanizer')}</span>
                 </button>
               )
@@ -246,7 +244,7 @@ export default function WriterPage() {
           </div>
 
           {/* Input Form */}
-          <Card className="flex min-w-0 flex-col rounded-[1.4rem] border-[#ead9cf] bg-white shadow-sm">
+          <Card className="flex min-w-0 flex-col cd-panel shadow-none">
             <CardHeader>
               <CardTitle className="font-editorial flex items-center gap-2 text-2xl">
                 {config.icon}
@@ -284,20 +282,12 @@ export default function WriterPage() {
               )}
 
               {activeType === 'humanize' && (
-                <div className="rounded-lg border border-primary/30 bg-primary/5 p-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-primary">Crédits Humanizer restants</p>
-                      <p className="text-sm text-muted-foreground">
-                        {humanizerCreditsRemaining !== null && humanizerCreditsLimit !== null
-                          ? `${humanizerCreditsRemaining}/${humanizerCreditsLimit} ce mois-ci`
-                          : 'Chargement des crédits...'}
-                      </p>
-                    </div>
-                    <Badge variant="secondary" className="text-primary border-primary/40">
-                      {humanizerCreditsRemaining !== null ? humanizerCreditsRemaining : '...'}
-                    </Badge>
-                  </div>
+                <div className="rounded-xl bg-[var(--cd-wash)] px-4 py-3 text-sm" role="status">
+                  {creditError ? <>
+                    {language === 'fr' ? 'Crédits indisponibles.' : 'Unable to load credits.'}
+                    <button className="cd-link ms-3" type="button" onClick={() => { setCreditError(false); setCreditAttempt(value => value + 1) }}>{language === 'fr' ? 'Réessayer' : 'Retry'}</button>
+                  </> : humanizerCreditsRemaining !== null && humanizerCreditsLimit !== null ?
+                    `${c.credits} · ${humanizerCreditsRemaining}/${humanizerCreditsLimit} ${c.month}` : c.loading}
                 </div>
               )}
 
@@ -332,14 +322,14 @@ export default function WriterPage() {
                       <SelectItem value="800">~800 {t('words')} ({t('short')})</SelectItem>
                       <SelectItem value="1500">~1500 {t('words')} ({t('standard')})</SelectItem>
                       <SelectItem value="2500">~2500 {t('words')} ({t('developed')})</SelectItem>
-                      <SelectItem value="4000">~4000 {t('words')} ({t('indepth')})</SelectItem>
+                      <SelectItem value="3000">~3000 {t('words')} ({t('indepth')})</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
               )}
 
               <Button
-                className="min-h-11 w-full bg-[#b84432] text-white hover:bg-[#963326]"
+                className="cd-action w-full"
                 onClick={handleGenerate}
                 disabled={isGenerating}
               >
@@ -361,7 +351,7 @@ export default function WriterPage() {
 
         {/* Right Panel - Result */}
         <div className="min-w-0">
-          <Card className="flex min-h-[430px] flex-col rounded-[1.4rem] border-[#ead9cf] bg-white shadow-sm lg:sticky lg:top-24 lg:min-h-[620px]">
+          <Card className="flex min-h-[180px] flex-col lg:min-h-[430px] cd-panel shadow-none lg:sticky lg:top-24 lg:min-h-[620px]">
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <CardTitle className="font-editorial flex items-center gap-2 text-2xl">

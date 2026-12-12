@@ -166,7 +166,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
     ] : []),
   ]
   const appLinks = [
-    { href: '/dashboard', label: t('dashboard'), icon: LayoutDashboard },
+    { href: '/dashboard', label: language === 'fr' ? 'Aujourd’hui' : language === 'en' ? 'Today' : t('dashboard'), icon: LayoutDashboard },
     { href: '/documents', label: t('documents'), icon: FolderOpen },
     { href: '/apprendre', label: learnLabels[locale], icon: GraduationCap },
     { href: '/flashcards', label: t('flashcards'), icon: GraduationCap },
@@ -176,7 +176,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
   const studyActive = pathname === home || activePath(blogIndexPath(locale))
   const cardsActive = activePath(cardsHref) || activePath(medicalHref)
   const initials = (profile?.name || user?.email || 'U').slice(0, 2).toUpperCase()
-  const workspaceHeader = !!user && appLinks.some(link => activePath(link.href))
+  const workspaceHeader = !!user && (appLinks.some(link => activePath(link.href)) || ['/billing', '/writer', '/settings'].some(activePath))
   const closeMenu = () => setMenuOpen(false)
 
   useEffect(() => {
@@ -214,7 +214,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
 
   return <header ref={headerRef} dir={rtl ? 'rtl' : 'ltr'} className="sticky top-0 z-50 border-b border-[var(--cd-line)] bg-[var(--cd-paper)]/95 backdrop-blur-xl">
     <div className={`mx-auto flex min-h-[4.5rem] ${workspaceHeader ? 'w-full max-w-[1800px]' : 'max-w-[1280px]'} items-center gap-3 px-4 sm:px-6 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:gap-6 xl:px-8`}>
-      <Link href={home} onClick={closeMenu} className="inline-flex min-h-11 w-fit shrink-0 items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)]" aria-label="CramDesk">
+      <Link href={workspaceHeader ? '/dashboard' : home} onClick={closeMenu} className="inline-flex min-h-11 w-fit shrink-0 items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)]" aria-label="CramDesk">
         <Image src="/flame-logo.png" width={40} height={40} alt="" className="size-8 sm:size-10" />
         <span dir="ltr" className="font-editorial whitespace-nowrap text-[1.4rem] leading-none tracking-[-.045em] text-[var(--cd-ink)] sm:text-[1.65rem]">CramDesk<span className="text-[var(--cd-brand)]">.</span></span>
       </Link>
@@ -230,7 +230,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
       <div className="ms-auto flex shrink-0 items-center justify-end gap-2 xl:ms-0">
         <div className="hidden xl:block"><LanguageSelector currentLocale={publicLocale} label={c.language} /></div>
         {user ? <>
-          {profile?.subscription_status !== 'active' && <div className="hidden xl:block [&>button]:min-h-11 [&>button]:whitespace-nowrap"><TrialCountdown /></div>}
+          {!workspaceHeader && profile?.subscription_status !== 'active' && <div className="hidden xl:block [&>button]:min-h-11 [&>button]:whitespace-nowrap"><TrialCountdown /></div>}
           <DropdownMenu dir={rtl ? 'rtl' : 'ltr'}>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label={c.account} className="inline-flex size-11 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)]">

@@ -108,11 +108,9 @@ type ThemeKey = keyof typeof THEMES
 
 interface SlidesProps {
   documentId: string
-  documentContent: string
-  documentName: string
 }
 
-export function Slides({ documentId, documentContent, documentName }: SlidesProps) {
+export function Slides({ documentId }: SlidesProps) {
   const [slides, setSlides] = useState<Slide[]>([])
   const [presentationTitle, setPresentationTitle] = useState('')
   const [currentIndex, setCurrentIndex] = useState(0)
@@ -133,25 +131,26 @@ export function Slides({ documentId, documentContent, documentName }: SlidesProp
 
   // Load existing slides from localStorage on mount
   useEffect(() => {
-    loadSlides()
-  }, [documentId])
-
-  const loadSlides = () => {
-    try {
-      const stored = localStorage.getItem(`slides-${documentId}`)
-      if (stored) {
-        const parsed = JSON.parse(stored)
-        if (parsed && parsed.slides?.length > 0) {
-          setSlides(parsed.slides)
-          setPresentationTitle(parsed.title || '')
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      try {
+        const stored = localStorage.getItem(`slides-${documentId}`)
+        if (stored) {
+          const parsed = JSON.parse(stored)
+          if (parsed && parsed.slides?.length > 0) {
+            setSlides(parsed.slides)
+            setPresentationTitle(parsed.title || '')
+          }
         }
+      } catch (error) {
+        console.error('Failed to load slides:', error)
+      } finally {
+        setIsLoading(false)
       }
-    } catch (error) {
-      console.error('Failed to load slides:', error)
-    } finally {
-      setIsLoading(false)
-    }
-  }
+    })
+    return () => { active = false }
+  }, [documentId])
 
   // Save slides to localStorage whenever they change
   useEffect(() => {
@@ -365,16 +364,16 @@ ${slides.map((slide, i) => `
   return (
     <>
       {/* Trigger Buttons */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {/* View existing slides */}
         {slides.length > 0 && !isLoading && (
           <Button 
             variant="outline" 
-            className="gap-2 group hover:border-primary/50 hover:bg-primary/5 transition-all"
+            className="cd-outline group"
             onClick={() => setIsViewerOpen(true)}
           >
             <Presentation className="h-4 w-4 group-hover:text-primary transition-colors" />
-            <span>Présentation ({slides.length})</span>
+            <span>{language === 'fr' ? 'Présentation' : 'Slides'} ({slides.length})</span>
           </Button>
         )}
 
@@ -383,7 +382,7 @@ ${slides.map((slide, i) => `
           <DialogTrigger asChild>
             <Button variant="outline" className="gap-2 group hover:border-primary/50 hover:bg-primary/5 transition-all">
               <Presentation className="h-4 w-4 group-hover:text-primary transition-colors" />
-              <span>{slides.length > 0 ? 'Regénérer' : 'Slides'}</span>
+              <span>{slides.length > 0 ? t('regenerate') : language === 'fr' ? 'Créer une présentation' : 'Create slides'}</span>
             </Button>
           </DialogTrigger>
           <DialogContent className="sm:max-w-md">

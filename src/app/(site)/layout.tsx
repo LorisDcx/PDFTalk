@@ -4,6 +4,7 @@ import { AuthProvider } from '@/components/auth-provider'
 import { LanguageProvider } from '@/lib/i18n'
 import { Toaster } from '@/components/ui/toaster'
 import { siteMetadata } from '@/lib/site-metadata'
+import { DocumentImportProvider } from '@/components/document-import'
 
 const inter = Inter({ subsets: ['latin'] })
 
@@ -19,7 +20,7 @@ export default function RootLayout({
       <body className={inter.className}>
         <AuthProvider>
           <LanguageProvider>
-            {children}
+            <DocumentImportProvider>{children}</DocumentImportProvider>
             <Toaster />
           </LanguageProvider>
         </AuthProvider>

@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight, BookOpenText, CheckCircle2, ChevronDown, Download, Loader2, MessageCircle } from 'lucide-react'
+import { learningCost } from '@/lib/learning-cost'
+import { ArrowRight, CheckCircle2, ChevronDown, Download, Loader2, MessageCircle } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -33,7 +34,7 @@ export function LearningWorkspace({ userId, documentId = null, documentName, onO
   const copy = learningCopy[language === 'fr' ? 'fr' : 'en']
   const storageKey = `cramdesk-learning-v1:${userId}:${documentId || 'topic'}:${language}`
   const [session, setSession] = useState<LearningSession | null>(null)
-  const [profile, setProfile] = useState<LearningProfile>({ topic: '', goal: '', knowledge: '', level: 'beginner' })
+  const [profile, setProfile] = useState<LearningProfile>({ topic: documentName?.replace(/\.pdf$/i, '').replace(/_/g, ' ').slice(0, 500) || '', goal: '', knowledge: '', level: 'beginner' })
   const [ready, setReady] = useState(false)
   const [editing, setEditing] = useState(false)
   const [pending, setPending] = useState<LearningRequest['action'] | null>(null)
@@ -206,18 +207,25 @@ export function LearningWorkspace({ userId, documentId = null, documentName, onO
 
   return <div className="learning-workspace space-y-6 text-[var(--cd-ink)]">
     {saveFailed && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-base text-red-900">{copy.saveError}</p>}
-    {(!session || editing) ? <form onSubmit={event => { event.preventDefault(); void createPlan() }} className="max-w-4xl space-y-5 rounded-[var(--cd-radius-panel)] border border-[var(--cd-line)] bg-white p-5 sm:p-8">
+    {(!session || editing) ? <form onSubmit={event => { event.preventDefault(); void createPlan() }} className="cd-panel mx-auto max-w-5xl space-y-4 p-5 sm:p-8">
       {session && <div className="space-y-3"><p className="text-base leading-7">{copy.replace}</p><Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => exportCourse()}>{copy.export}</Button></div>}
-      {documentName && <p className="flex items-center gap-2 break-words text-base text-[var(--cd-muted)]"><BookOpenText className="size-5 shrink-0" aria-hidden="true" />{documentName}</p>}
-      <fieldset disabled={(!!pending || voiceBusy)} className="space-y-5 disabled:opacity-70">
+      <fieldset disabled={(!!pending || voiceBusy)} className="cd-learning-fields grid min-w-0 gap-5 disabled:opacity-70">
         <label className="block text-base font-semibold">{copy.topic}<input required value={profile.topic} onChange={event => setProfile({ ...profile, topic: event.target.value })} maxLength={500} className={fieldClass} placeholder={copy.topicPlaceholder} /></label>
         <label className="block text-base font-semibold">{copy.level}<select value={profile.level} onChange={event => setProfile({ ...profile, level: event.target.value as LearningProfile['level'] })} className={fieldClass}>{(['beginner', 'intermediate', 'advanced'] as const).map(level => <option key={level} value={level}>{copy[level]}</option>)}</select></label>
-        <label className="block text-base font-semibold">{copy.goal}<textarea required value={profile.goal} onChange={event => setProfile({ ...profile, goal: event.target.value })} maxLength={800} rows={2} className={fieldClass} placeholder={copy.goalPlaceholder} /></label>
-        <label className="block text-base font-semibold">{copy.knowledge}<textarea value={profile.knowledge} onChange={event => setProfile({ ...profile, knowledge: event.target.value })} maxLength={1200} rows={3} className={fieldClass} placeholder={copy.knowledgePlaceholder} /></label>
+        <label className="col-span-full block text-base font-semibold">{copy.goal}<textarea required value={profile.goal} onChange={event => setProfile({ ...profile, goal: event.target.value })} maxLength={800} rows={2} className={fieldClass} placeholder={copy.goalPlaceholder} /></label>
+        <details className="col-span-full" open={profile.knowledge ? true : undefined}>
+          <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-[var(--cd-brand-hover)]">{language === 'fr' ? 'Préciser mes difficultés (facultatif)' : 'Add context (optional)'}</summary>
+          <label className="block text-base font-semibold">{copy.knowledge}<textarea value={profile.knowledge} onChange={event => setProfile({ ...profile, knowledge: event.target.value })} maxLength={1200} rows={3} className={fieldClass} placeholder={copy.knowledgePlaceholder} /></label>
+        </details>
       </fieldset>
-      <p className="text-base leading-7 text-[var(--cd-muted)]">{copy.cost}</p>
+      <details className="border-t border-[var(--cd-line)] pt-3">
+        <summary className="cd-meta min-h-11 cursor-pointer py-2">{language === 'fr'
+          ? `Programme · ${learningCost.plan} pages de quota, puis ${learningCost.lesson} par leçon`
+          : `Plan · ${learningCost.plan} quota pages, then ${learningCost.lesson} per lesson`}</summary>
+        <p className="cd-meta mt-2">{copy.cost}</p>
+      </details>
       {error}
-      <div className="flex flex-wrap gap-3"><Button type="submit" disabled={(!!pending || voiceBusy) || !profile.topic.trim() || !profile.goal.trim()} className={`${actionClass} gap-2`}>{pending && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden="true" />}{pending ? copy.building : copy.create}</Button>{session && <Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => { setEditing(false); setProfile(session.profile); setErrorCode(null) }}>{copy.cancel}</Button>}</div>
+      <div className="flex flex-wrap gap-3"><Button type="submit" disabled={(!!pending || voiceBusy) || !profile.topic.trim() || !profile.goal.trim()} className="cd-action">{pending && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden="true" />}{pending ? copy.building : copy.create}</Button>{session && <Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => { setEditing(false); setProfile(session.profile); setErrorCode(null) }}>{copy.cancel}</Button>}</div>
     </form> : <>
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
         <div className="min-w-0"><h2 className="break-words text-2xl font-semibold leading-8">{session.plan.title}</h2><p className="mt-1 text-sm text-[var(--cd-muted)]">{copy.step} {session.activeStep + 1} / {session.plan.steps.length} · {copy[session.profile.level]}</p></div>

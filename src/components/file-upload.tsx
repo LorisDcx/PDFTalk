@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useState } from 'react'
-import { useDropzone } from 'react-dropzone'
+import { useDropzone, type FileRejection } from 'react-dropzone'
 import { Upload, File, X, Loader2 } from 'lucide-react'
 import { Button } from './ui/button'
 import { cn, formatFileSize } from '@/lib/utils'
@@ -12,22 +12,28 @@ interface FileUploadProps {
   onUpload: (file: File) => Promise<boolean>
   maxSize?: number // in bytes
   disabled?: boolean
+  initialFile?: File
+  busyLabel?: string
+  onFileChange?: (file?: File) => void
 }
 
-export function FileUpload({ onUpload, maxSize = 20 * 1024 * 1024, disabled }: FileUploadProps) {
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+export function FileUpload({ onUpload, maxSize = 20 * 1024 * 1024, disabled, initialFile, busyLabel, onFileChange }: FileUploadProps) {
+  const [selectedFile, setSelectedFile] = useState<File | null>(initialFile || null)
   const [isUploading, setIsUploading] = useState(false)
   const { toast } = useToast()
-  const { t } = useLanguage()
+  const { t, language } = useLanguage()
+  const fileSize = (bytes: number) => language === 'fr'
+    ? formatFileSize(bytes).replace('Bytes', 'octets').replace('KB', 'Ko').replace('MB', 'Mo').replace('.', ',')
+    : formatFileSize(bytes)
 
-  const onDrop = useCallback((acceptedFiles: File[], rejectedFiles: any[]) => {
+  const onDrop = useCallback((acceptedFiles: File[], rejectedFiles: FileRejection[]) => {
     if (rejectedFiles.length > 0) {
       const error = rejectedFiles[0].errors[0]
       toast({
         title: t('invalidFile'),
         description: error.code === 'file-too-large' 
           ? t('fileTooLarge').replace('{size}', formatFileSize(maxSize))
-          : error.message,
+          : t('onlyPdfAccepted'),
         variant: 'destructive',
       })
       return
@@ -35,8 +41,9 @@ export function FileUpload({ onUpload, maxSize = 20 * 1024 * 1024, disabled }: F
 
     if (acceptedFiles.length > 0) {
       setSelectedFile(acceptedFiles[0])
+      onFileChange?.(acceptedFiles[0])
     }
-  }, [maxSize, toast, t])
+  }, [maxSize, toast, t, onFileChange])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -54,7 +61,7 @@ export function FileUpload({ onUpload, maxSize = 20 * 1024 * 1024, disabled }: F
     setIsUploading(true)
     try {
       const completed = await onUpload(selectedFile)
-      if (completed) setSelectedFile(null)
+      if (completed) { setSelectedFile(null); onFileChange?.() }
     } catch (error) {
       console.error('Upload error:', error)
       toast({
@@ -69,63 +76,56 @@ export function FileUpload({ onUpload, maxSize = 20 * 1024 * 1024, disabled }: F
 
   const clearFile = () => {
     setSelectedFile(null)
+    onFileChange?.()
   }
 
   return (
     <div className="w-full">
       {!selectedFile ? (
         <div
-          {...getRootProps()}
+          {...getRootProps({ role: 'button', 'aria-label': t('selectPdf') })}
           className={cn(
-            'flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-12 transition-all duration-300 cursor-pointer group',
-            isDragActive ? 'border-primary bg-primary/5 scale-[1.02]' : 'border-muted-foreground/25 hover:border-primary/50 hover:bg-primary/5',
+            'flex flex-col items-center justify-center rounded-2xl border border-dashed bg-white px-5 py-8 text-center transition-colors cursor-pointer group sm:py-10',
+            isDragActive ? 'border-[var(--cd-brand)] bg-[#fff4ec]' : 'border-[#c9b5a7] hover:border-[var(--cd-brand)] hover:bg-[#fff7f0]',
             (disabled || isUploading) && 'opacity-50 cursor-not-allowed'
           )}
         >
-          <input {...getInputProps()} />
+          <input {...getInputProps({ 'aria-label': t('selectPdf') })} />
           <div className={cn(
             "transition-transform duration-300",
             isDragActive ? "scale-110 -translate-y-2" : "group-hover:scale-105"
           )}>
-            <Upload className="h-12 w-12 text-muted-foreground mb-4 mx-auto" />
+            <Upload className="mx-auto mb-4 size-8 text-[var(--cd-brand)]" />
           </div>
-          <p className="text-lg font-medium mb-1">
-            {isDragActive ? t('dropPdfHere') : t('dragDropPdf')}
+          <p className="mb-4 hidden text-lg font-medium sm:block">
+            {language === 'fr' ? (isDragActive ? 'Dépose ton PDF ici' : 'Glisse ton PDF ici') : (isDragActive ? t('dropPdfHere') : t('dragDropPdf'))}
           </p>
-          <p className="text-sm text-muted-foreground mb-4">
-            {t('orClickToBrowse')} (max {formatFileSize(maxSize)})
-          </p>
-          <Button variant="outline" disabled={disabled || isUploading} className="btn-press">
-            {t('selectPdf')}
-          </Button>
+          <span className="inline-flex min-h-11 items-center rounded-xl bg-[var(--cd-brand)] px-5 text-base font-semibold text-white group-hover:bg-[var(--cd-brand-hover)]">{t('selectPdf')}</span>
         </div>
       ) : (
-        <div className="rounded-xl border p-6 animate-scale-in">
+        <div className="rounded-2xl border border-[var(--cd-line)] bg-white p-4 sm:p-6">
           <div className="flex items-center gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10 animate-pulse-soft">
+            <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-[#fff0e4]">
               <File className="h-6 w-6 text-primary" />
             </div>
             <div className="flex-1 min-w-0">
               <p className="font-medium truncate">{selectedFile.name}</p>
-              <p className="text-sm text-muted-foreground">{formatFileSize(selectedFile.size)}</p>
+              <p className="text-sm text-muted-foreground">{fileSize(selectedFile.size)}</p>
             </div>
-            <Button variant="ghost" size="icon" onClick={clearFile} disabled={isUploading} className="hover:bg-destructive/10 hover:text-destructive transition-colors">
+            <Button type="button" variant="ghost" size="icon" aria-label={t('change')} onClick={clearFile} disabled={isUploading} className="size-11 hover:bg-destructive/10 hover:text-destructive transition-colors">
               <X className="h-4 w-4" />
             </Button>
           </div>
           <div className="mt-4 flex gap-2">
-            <Button onClick={handleUpload} disabled={isUploading} className="flex-1 btn-press">
+            <Button type="button" onClick={handleUpload} disabled={isUploading || disabled} className="cd-action min-h-12 w-full">
               {isUploading ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  {t('analyzing')}
+                  {busyLabel || t('analyzing')}
                 </>
               ) : (
                 t('analyzeDocument')
               )}
-            </Button>
-            <Button variant="outline" onClick={clearFile} disabled={isUploading} className="btn-press">
-              {t('cancel')}
             </Button>
           </div>
         </div>

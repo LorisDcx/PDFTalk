@@ -11,6 +11,7 @@ import { useToast } from './ui/use-toast'
 import { useLanguage } from '@/lib/i18n'
 import { savePendingDocument } from '@/lib/pending-document'
 import { useAuth } from '@/components/auth-provider'
+import { useDocumentImport } from '@/components/document-import'
 import type { StudyPdfLocale } from '@/lib/study-pdf-locales'
 
 const MAX_SIZE = 20 * 1024 * 1024 // 20MB
@@ -34,6 +35,7 @@ export function DemoUpload({ locale = 'fr' }: { locale?: StudyPdfLocale }) {
   const { toast } = useToast()
   const { t } = useLanguage()
   const { user } = useAuth()
+  const importer = useDocumentImport()
   const copy = uploadCopy[locale]
 
   const onDrop = useCallback((acceptedFiles: File[], rejectedFiles: FileRejection[]) => {
@@ -64,6 +66,7 @@ export function DemoUpload({ locale = 'fr' }: { locale?: StudyPdfLocale }) {
 
   const handleAnalyze = async () => {
     if (!selectedFile || isPreparing) return
+    if (user && importer) { importer.openImport(selectedFile); return }
     setIsPreparing(true)
     
     // Store file info in sessionStorage for after signup

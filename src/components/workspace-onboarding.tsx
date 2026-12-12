@@ -13,7 +13,7 @@ const copy = {
   fr: {
     help: 'Comment utiliser CramDesk ?', welcome: 'Bienvenue dans ton espace', intro: 'Trois étapes pour passer d’un sujet à une vraie compréhension.',
     steps: [
-      { title: 'Choisis ce que tu veux apprendre', body: 'Importe un PDF depuis le tableau de bord, ou ouvre Apprendre pour partir d’un sujet libre. Avec un PDF déjà prêt, le bouton Apprendre est aussi dans sa fiche.', icon: FileText },
+      { title: 'Choisis ce que tu veux apprendre', body: 'Importe un PDF depuis le tableau de bord, ou ouvre Apprendre pour partir d’un sujet libre. Si ton PDF est prêt, ouvre sa fiche puis l’onglet Leçons.', icon: FileText },
       { title: 'Construis un cours à ton niveau', body: 'Dans Apprendre, indique ton thème, ton niveau et ton objectif. L’IA prépare un programme. Ouvre la première étape, lis la leçon puis réponds aux questions : le tuteur te corrige et adapte la suite.', icon: ListChecks },
       { title: 'Écoute et pose tes questions', body: 'Lis la leçon à voix haute, écoute son résumé ou dicte une question au tuteur. Vérifie le texte avant de l’envoyer. Tu peux ensuite écouter sa réponse. Le coût en quota est affiché avant chaque génération.', icon: Volume2 },
     ],
@@ -22,7 +22,7 @@ const copy = {
   en: {
     help: 'How do I use CramDesk?', welcome: 'Welcome to your workspace', intro: 'Three steps to turn a topic into real understanding.',
     steps: [
-      { title: 'Choose what you want to learn', body: 'Upload a PDF from the dashboard, or open Learn to start from a topic. Ready PDFs also have a Learn button on their document card.', icon: FileText },
+      { title: 'Choose what you want to learn', body: 'Upload a PDF from the dashboard, or open Learn to start from a topic. If your PDF is ready, open its notes and choose Lessons.', icon: FileText },
       { title: 'Build a course at your level', body: 'In Learn, enter your topic, level and goal. AI prepares a programme. Open the first step, read the lesson and answer its questions: your tutor checks your answers and adapts the next steps.', icon: ListChecks },
       { title: 'Listen and ask questions', body: 'Listen to the lesson, hear a short summary or dictate a question to your tutor. Check the text before sending it, then listen to the answer. The quota cost is shown before each generation.', icon: Volume2 },
     ],
@@ -32,7 +32,7 @@ const copy = {
 
 export function WorkspaceTutorialButton() {
   const { language } = useLanguage()
-  return <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-xl px-2 text-base font-semibold text-[var(--cd-brand)] underline underline-offset-4" onClick={() => window.dispatchEvent(new Event('cramdesk-open-tutorial'))}><BookOpenText className="size-5 shrink-0" aria-hidden="true" />{copy[language === 'fr' ? 'fr' : 'en'].help}</button>
+  return <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-medium text-[var(--cd-muted)] hover:underline underline-offset-4" onClick={() => window.dispatchEvent(new Event('cramdesk-open-tutorial'))}><BookOpenText className="size-5 shrink-0" aria-hidden="true" />{copy[language === 'fr' ? 'fr' : 'en'].help}</button>
 }
 
 export function WorkspaceOnboarding() {
@@ -45,7 +45,6 @@ export function WorkspaceOnboarding() {
   const [step, setStep] = useState(0)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
-  const dismissed = useRef<string | null>(null)
   const destination = useRef<string | null>(null)
   const busy = useRef(false)
   const key = `cramdesk-onboarding-v1:${user?.id}`
@@ -54,18 +53,9 @@ export function WorkspaceOnboarding() {
     window.addEventListener('cramdesk-open-tutorial', reopen)
     return () => window.removeEventListener('cramdesk-open-tutorial', reopen)
   }, [])
-  useEffect(() => {
-    if (!user || dismissed.current === user.id || user.user_metadata?.onboarding_version === 1) return
-    const isNewAccount = user.user_metadata?.onboarding_pending === true
-    if (!isNewAccount) return
-    let alreadySeen = false
-    try { alreadySeen = localStorage.getItem(key) === 'done' } catch { /* Account metadata remains authoritative. */ }
-    if (!alreadySeen) queueMicrotask(() => { setStep(0); setOpen(true) })
-  }, [key, user])
-
+  // Accessible on demand. Never interrupt a document import or a deep link.
   const dismissLocally = () => {
     if (!user) return
-    dismissed.current = user.id
     try { localStorage.setItem(key, 'done') } catch { /* The user can still enter the workspace. */ }
     setOpen(false)
     setError(false)

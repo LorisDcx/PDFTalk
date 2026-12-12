@@ -108,17 +108,16 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#fffaf5] px-4 py-8 text-[#33252b] sm:px-6 lg:px-8">
+    <div className="cd-page">
       <div className="mx-auto max-w-3xl">
-      <div className="mb-9">
-        <p className="mb-2 text-[11px] font-bold uppercase tracking-[.2em] text-[#b45438]">{t('account')}</p>
-        <h1 className="font-editorial text-4xl leading-tight sm:text-5xl">{t('settingsTitle')}</h1>
+      <div className="mb-6">
+        <h1 className="cd-title">{t('settingsTitle')}</h1>
         <p className="mt-3 max-w-2xl text-sm leading-6 text-[#776d78]">{t('settingsSubtitle')}</p>
       </div>
 
       <div className="space-y-5">
         {/* Profile */}
-        <Card className="rounded-[1.4rem] border-[#ead9cf] bg-white shadow-sm">
+        <Card className="cd-panel shadow-none">
           <CardHeader>
             <CardTitle className="font-editorial flex items-center gap-3 text-2xl"><UserRound className="size-5 text-[#b45438]" />{t('profile')}</CardTitle>
             <CardDescription>{t('profileDesc')}</CardDescription>
@@ -136,10 +135,10 @@ export default function SettingsPage() {
                 value={name} 
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t('yourName')}
-                className="border-[#ead9cf]"
+                className="min-h-12 border-[var(--cd-line)] text-base" disabled={!profile}
               />
             </div>
-            <Button onClick={handleSave} disabled={isSaving || name.trim() === (profile?.name || '').trim()} className="min-h-11 bg-[#b84432] text-white hover:bg-[#963326]">
+            <Button onClick={handleSave} disabled={isSaving || name.trim() === (profile?.name || '').trim()} className="cd-action">
               {isSaving ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -153,7 +152,7 @@ export default function SettingsPage() {
         </Card>
 
         {/* Account and subscription */}
-        <Card className="rounded-[1.4rem] border-[#ead9cf] bg-white shadow-sm">
+        <Card className="cd-panel shadow-none">
           <CardHeader>
             <CardTitle className="font-editorial flex items-center gap-3 text-2xl"><CreditCard className="size-5 text-[#b45438]" />{t('billing')}</CardTitle>
             <CardDescription>{t('manageAccount')}</CardDescription>
@@ -164,12 +163,12 @@ export default function SettingsPage() {
                 <p className="text-xs font-bold uppercase tracking-[.14em] text-[#866c80]">{t('currentPlan')}</p>
                 <p className="mt-1 font-medium text-[#3c2c3b]">{profile?.subscription_status === 'active' ? profile.current_plan?.toUpperCase() || t('currentPlan') : profile?.subscription_status === 'trialing' ? (isTrialExpired(profile.trial_end_at) ? t('trialExpired') : t('trial')) : t('manageSubscription')}</p>
               </div>
-              <Button asChild variant="outline" className="border-[#e4c4b6] bg-white text-[#b84432] hover:bg-[#f4eaf1]"><Link href="/billing">{t('manageSubscription')}</Link></Button>
+              <Button asChild variant="outline" className="cd-outline"><Link href="/billing">{t('manageSubscription')}</Link></Button>
             </div>
-            <div>
-              <p className="text-sm font-medium mb-1">{t('accountId')}</p>
+            <details>
+              <summary className="cd-meta min-h-11 cursor-pointer py-3">{t('accountId')}</summary>
               <p className="break-all font-mono text-xs text-muted-foreground">{user.id}</p>
-            </div>
+            </details>
           </CardContent>
         </Card>
 

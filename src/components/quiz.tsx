@@ -69,11 +69,13 @@ interface QuizSession {
 interface QuizProps {
   documentId: string
   flashcards?: { id: string; question: string; answer: string; sourceRef?: string }[]
+  cardState: 'loading' | 'ready' | 'error'
+  onViewCards: () => void
   openFromCards?: boolean
   onAutoOpen?: () => void
 }
 
-export function Quiz({ documentId, flashcards: storedCards = [], openFromCards = false, onAutoOpen }: QuizProps) {
+export function Quiz({ documentId, flashcards: storedCards = [], cardState, onViewCards, openFromCards = false, onAutoOpen }: QuizProps) {
   const [questions, setQuestions] = useState<QuizQuestion[]>([])
   const [currentIndex, setCurrentIndex] = useState(0)
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null)
@@ -81,7 +83,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
   const [score, setScore] = useState({ correct: 0, wrong: 0 })
   const [wrongQuestions, setWrongQuestions] = useState<string[]>([])
   const [isGenerating, setIsGenerating] = useState(false)
-  const [questionCount, setQuestionCount] = useState(10)
+  const [questionCount, setQuestionCount] = useState(5)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isQuizActive, setIsQuizActive] = useState(false)
   const [isComplete, setIsComplete] = useState(false)
@@ -92,7 +94,9 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
   const nextButtonRef = useRef<HTMLButtonElement>(null)
   const { t, language } = useLanguage()
   const { toast } = useToast()
-  const { profile, user } = useAuth()
+  const [generationError, setGenerationError] = useState('')
+  const fr = language === 'fr'
+  const { profile, user, refreshProfile } = useAuth()
   const flow = quizFlowCopy[language as StudyPdfLocale] || quizFlowCopy.en
   const common = studyFlowCopy[language as StudyPdfLocale] || studyFlowCopy.en
   const adaptive = adaptiveStudyCopy[language as StudyPdfLocale] || adaptiveStudyCopy.en
@@ -105,13 +109,13 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
   const canQuizFromFlashcards = flashcards.length >= 4 && distinctAnswers.length >= 4
 
   useEffect(() => {
-    if (!openFromCards || flashcards.length === 0 || openedFromCards.current) return
+    if (!openFromCards || cardState !== 'ready' || !canQuizFromFlashcards || openedFromCards.current) return
     openedFromCards.current = true
     queueMicrotask(() => {
       setIsDialogOpen(true)
       onAutoOpen?.()
     })
-  }, [flashcards.length, onAutoOpen, openFromCards])
+  }, [canQuizFromFlashcards, cardState, onAutoOpen, openFromCards])
 
   useEffect(() => {
     let active = true
@@ -137,6 +141,8 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
   }
 
   const generateQuizFromAI = async () => {
+    if (isGenerating) return
+    setGenerationError('')
     setIsGenerating(true)
     
     try {
@@ -154,29 +160,22 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
 
       if (!response.ok) {
         // Handle quota errors
-        if (response.status === 403 && ['insufficient_pages', 'daily_limit_reached', 'quota_exceeded'].includes(data.code)) {
-          toast({
-            title: t('insufficientPages'),
-            description: t('insufficientPages'),
-            variant: 'destructive',
-          })
-          setIsDialogOpen(false)
+        if (response.status === 403 && ['insufficient_pages', 'monthly_limit_reached', 'daily_limit_reached', 'quota_exceeded'].includes(data.code)) {
+          setGenerationError(t('insufficientPages'))
           return
         }
         throw new Error(data.code === 'generation_incomplete' ? adaptive.generationIncomplete : data.code === 'subscription_expired' ? t('accessExpired') :
           response.status === 503 || data.error === 'Document unavailable' ? t('notAvailable') : t('unexpectedError'))
       }
 
+      if (!data.questions?.length) throw new Error(adaptive.generationIncomplete)
+      void refreshProfile().catch(() => undefined)
       setQuestions(data.questions)
       setIsDialogOpen(false)
       startQuiz()
     } catch (error) {
       console.error('Quiz generation error:', error)
-      toast({
-        title: t('error'),
-        description: error instanceof Error ? error.message : t('unexpectedError'),
-        variant: 'destructive',
-      })
+      setGenerationError(error instanceof Error ? error.message : t('unexpectedError'))
     } finally {
       setIsGenerating(false)
     }
@@ -271,9 +270,32 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
     return () => cancelAnimationFrame(frame)
   }, [isAnswered])
 
+  const paused = questions.length > 0 && !isComplete
+  const cost = Math.ceil(selectedQuestionCount / 5)
+  const count = canQuizFromFlashcards ? Math.min(flashcards.length, selectedQuestionCount) : selectedQuestionCount
+
   return (
     <>
-      <div className="flex flex-wrap gap-2">
+      <section className="cd-quiz-box" aria-labelledby="document-quiz-title">
+        <h2 className="cd-heading" id="document-quiz-title">{fr ? 'Quiz express' : 'Quick quiz'}</h2>
+        {cardState === 'loading' ? <p className="mt-4" role="status">{t('processing')}</p> :
+          cardState === 'error' ? <div role="alert" className="mt-4">
+            <p>{common.loadFailed}</p><button className="cd-link" onClick={onViewCards}>{fr ? 'Vérifier mes cartes' : 'Check my cards'}</button>
+          </div> : <>
+          <p className="cd-meta mb-5 mt-2">
+            {paused ? `${t('question')} ${currentIndex + 1} / ${questions.length}` :
+              canQuizFromFlashcards ? (fr ? `${count} questions sur tes cartes · Gratuit` : `${count} questions from your cards · Free`) :
+              (fr ? `${count} questions sur ce PDF · ${cost} page${cost > 1 ? 's' : ''} de quota` : `${count} questions from this PDF · ${cost} quota page${cost > 1 ? 's' : ''}`)}
+          </p>
+          <button type="button" className="cd-action w-full" disabled={isGenerating}
+            onClick={paused ? () => setIsQuizActive(true) : canQuizFromFlashcards ? generateQuizFromFlashcards : generateQuizFromAI}>
+            {isGenerating ? t('generating') : paused ? (fr ? 'Reprendre le quiz' : 'Resume quiz') :
+              canQuizFromFlashcards ? (fr ? 'Commencer le quiz' : 'Start quiz') : (fr ? 'Créer le quiz' : 'Create quiz')}
+            <ChevronRight />
+          </button>
+          {generationError && !isDialogOpen && <p role="alert" className="cd-alert mt-3">{generationError}</p>}
+          </>}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4">
         {sessions.length > 0 && (
           <Button 
             variant="outline" 
@@ -285,14 +307,13 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
           </Button>
         )}
 
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+        <Dialog open={isDialogOpen} onOpenChange={open => { if (!isGenerating) { setGenerationError(''); setIsDialogOpen(open) } }}>
           <DialogTrigger asChild>
-            <Button className="min-h-11 gap-2 bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]">
-              <Target className="h-4 w-4" />
-              <span>{t('quizMode')}</span>
-            </Button>
+            <button type="button" className="cd-link" disabled={cardState !== 'ready' || isGenerating}>
+              {paused ? (fr ? 'Nouveau quiz' : 'New quiz') : (fr ? 'Personnaliser' : 'Customize')}
+            </button>
           </DialogTrigger>
-          <DialogContent lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+          <DialogContent closeLabel={fr ? 'Fermer' : 'Close'} lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="max-h-[90dvh] w-[calc(100%-24px)] overflow-y-auto rounded-2xl sm:rounded-2xl sm:max-w-xl">
             <DialogHeader>
               <div className="flex items-center gap-3 mb-2">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--cd-brand)]">
@@ -318,7 +339,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
                     step={5}
                     value={selectedQuestionCount}
                     onChange={(e) => setQuestionCount(parseInt(e.target.value))}
-                    className="flex-1 accent-primary"
+                    className="min-h-11 min-w-0 flex-1 accent-[var(--cd-brand)]"
                   />
                   <span className="text-2xl font-bold text-primary w-12">{selectedQuestionCount}</span>
                 </div>
@@ -329,6 +350,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
                   .map((num) => (
                   <button
                     key={num}
+                    aria-pressed={selectedQuestionCount === num}
                     onClick={() => setQuestionCount(num)}
                     className={cn(
                       "min-h-11 px-4 py-2 rounded-xl text-sm font-medium transition-colors",
@@ -347,7 +369,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
                 <div className="w-full space-y-2">
                 <Button 
                   onClick={generateQuizFromFlashcards}
-                  disabled={!canQuizFromFlashcards}
+                  disabled={!canQuizFromFlashcards || isGenerating}
                   className="min-h-11 w-full bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]"
                   title={!canQuizFromFlashcards ? t('quizNeedsDistinctCards') : undefined}
                 >
@@ -378,13 +400,15 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
               </Button>
               <p className="text-xs text-muted-foreground">{flow.aiCost} {t('pageCost').replace('{count}', String(Math.ceil(selectedQuestionCount / 5)))}</p>
               </div>
+              {generationError && <p role="alert" className="cd-alert">{generationError}</p>}
             </DialogFooter>
           </DialogContent>
         </Dialog>
-      </div>
+        </div>
+      </section>
 
       <Dialog open={isQuizActive} onOpenChange={(open) => !open && setIsQuizActive(false)}>
-        <DialogContent lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="max-h-[90dvh] overflow-y-auto p-0 sm:max-w-2xl">
+        <DialogContent closeLabel={fr ? 'Fermer' : 'Close'} lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="max-h-[90dvh] w-[calc(100%-24px)] overflow-y-auto rounded-2xl sm:rounded-2xl p-0 sm:max-w-2xl">
           <DialogTitle className="sr-only">{t('quizMode')}</DialogTitle>
           <DialogDescription className="sr-only">{t('quizModeDesc')}</DialogDescription>
           {!isComplete ? (
@@ -400,7 +424,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
                       <p className="text-sm text-muted-foreground">{t('question')} {currentIndex + 1} / {questions.length}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-4 text-sm">
+                  <div className="flex items-center gap-2 pe-3 text-sm">
                     <span className="flex items-center gap-1 text-emerald-600">
                       <CheckCircle className="h-4 w-4" />
                       {score.correct}
@@ -417,11 +441,6 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
               <div className="p-6">
                 <div className="mb-6">
                   <p className="text-xl font-semibold leading-relaxed sm:text-2xl">{currentQuestion?.question}</p>
-                  {isAnswered && currentQuestion?.sourceRef && (() => {
-                    const page = Number(currentQuestion.sourceRef.match(/^Page\s+(\d+)/i)?.[1])
-                    return page ? <a href={`/documents/${documentId}?page=${page}`} target="_blank" rel="noopener noreferrer" className="mt-2 flex min-h-11 items-center gap-1 text-left text-xs text-[var(--cd-brand)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)]"><AlertCircle className="h-3 w-3" />{common.source} : {currentQuestion.sourceRef}</a>
-                      : <p className="mt-2 flex items-center gap-1 text-xs text-muted-foreground"><AlertCircle className="h-3 w-3" />{common.source} : {currentQuestion.sourceRef}</p>
-                  })()}
                 </div>
 
                 <div className="space-y-3">
@@ -470,11 +489,16 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
                 {!isAnswered && <Button onClick={() => selectedAnswer && handleAnswer(selectedAnswer)} disabled={!selectedAnswer} className="mt-6 min-h-12 w-full bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]">{confirmAnswer}</Button>}
                 <p aria-live="polite" className="mt-4 text-base font-medium text-[var(--cd-ink)]">{isAnswered ? (selectedAnswer === currentQuestion?.correctAnswer ? t('correct') : `${t('answer')} : ${currentQuestion?.correctAnswer}`) : ''}</p>
 
+                  {isAnswered && currentQuestion?.sourceRef && (() => {
+                    const page = Number(currentQuestion.sourceRef.match(/^Page\s+(\d+)/i)?.[1])
+                    return page ? <a href={`/documents/${documentId}?page=${page}`} target="_blank" rel="noopener noreferrer" className="mt-2 flex min-h-11 items-center gap-1 text-left text-sm text-[var(--cd-brand)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)]"><AlertCircle className="size-4 shrink-0" />{common.source} : {currentQuestion.sourceRef}</a>
+                      : <p className="mt-2 flex items-center gap-1 text-sm text-muted-foreground"><AlertCircle className="size-4 shrink-0" />{common.source} : {currentQuestion.sourceRef}</p>
+                  })()}
                 {isAnswered && (
                   <Button 
                     ref={nextButtonRef}
                     onClick={nextQuestion}
-                    className="w-full mt-6 gap-2"
+                    className="cd-action mt-6 w-full"
                   >
                     {currentIndex < questions.length - 1 ? (
                       <>
@@ -537,7 +561,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], openFromCards =
       </Dialog>
 
       <Dialog open={showStats} onOpenChange={setShowStats}>
-        <DialogContent lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="sm:max-w-md">
+        <DialogContent closeLabel={fr ? 'Fermer' : 'Close'} lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <TrendingUp className="h-5 w-5 text-primary" />

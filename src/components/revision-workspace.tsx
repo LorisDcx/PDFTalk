@@ -1,12 +1,14 @@
 'use client'
 
+import { CourseCover, StudyArt } from './study-art'
 import { isCourseQuestion } from '@/lib/course-question-quality'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ArrowRight, BookOpenText, Check, ChevronDown, Download, FileText, Loader2, RotateCcw, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Download, Loader2, RotateCcw, Search, Trash2 } from 'lucide-react'
 import { useAuth } from '@/components/auth-provider'
+import { ImportDocumentButton } from '@/components/document-import'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
@@ -43,6 +45,11 @@ function relativeDate(dueAt: number, language: string, now: number) {
 }
 
 export function RevisionWorkspace() {
+  const { user } = useAuth()
+  return <RevisionContent key={user?.id} />
+}
+
+function RevisionContent() {
   const { user, isLoading: authLoading } = useAuth()
   const router = useRouter()
   const { toast } = useToast()
@@ -53,6 +60,17 @@ export function RevisionWorkspace() {
   const space = revisionSpaceCopy[locale] || revisionSpaceCopy.en
   const cardLabel = (count: number) => count === 1 ? space.cardSingular : t('cards')
 
+  type Session = {
+    ids: string[]
+    index: number
+    revealed: boolean
+    retries: Record<string, number>
+    ratings: Record<ReviewRating, number>
+    lastDifficult: string | null
+  }
+  const [paused, setPaused] = useState<Record<string, Session>>({})
+  const [documents, setDocuments] = useState<Array<{ id: string; file_name: string; status: string }>>([])
+  const [requestedId, setRequestedId] = useState<string | null>(null)
   const [sets, setSets] = useState<CardSet[]>([])
   const [progress, setProgress] = useState<ProgressMap>({})
   const [phase, setPhase] = useState<Phase>('loading')
@@ -99,8 +117,9 @@ export function RevisionWorkspace() {
     try {
       const supabase = createClient()
       const { data: documents, error: documentsError } = await supabase.from('documents')
-        .select('id, file_name').eq('user_id', user.id)
+        .select('id, file_name, status').eq('user_id', user.id).order('created_at', { ascending: false })
       if (documentsError) throw documentsError
+      setDocuments(documents ?? [])
       if (!documents?.length) {
         setSets([])
         setProgress({})
@@ -138,12 +157,25 @@ export function RevisionWorkspace() {
         .map(set => ({ ...set, cards: [...set.cards].sort((a, b) => a.orderIndex - b.orderIndex) }))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       setSets(savedSets)
-      setProgress(readStudyProgress(user.id, cards.map(card => card.id)))
+      const savedProgress = readStudyProgress(user.id, cards.map(card => card.id))
+      setProgress(savedProgress)
       setPhase('ready')
       if (!initialSelectionHandled.current) {
         initialSelectionHandled.current = true
         const requested = new URLSearchParams(window.location.search).get('document')
-        if (requested && savedSets.some(set => set.documentId === requested)) setSelectedId(requested)
+        const set = savedSets.find(item => item.documentId === requested)
+        setRequestedId(requested)
+        if (set) {
+          setSelectedId(set.documentId)
+          if (new URLSearchParams(location.search).get('study') === 'due') {
+            const ids = selectStudyCards(set.cards, savedProgress).map(card => card.id)
+            if (ids.length) {
+              setStudyIds(ids)
+              setSessionOpen(true)
+            }
+            window.history.replaceState(null, '', `/flashcards?document=${set.documentId}`)
+          }
+        }
       }
     } catch (error) {
       console.error('Could not load revision space:', error)
@@ -170,10 +202,7 @@ export function RevisionWorkspace() {
   }, [allCards, user])
 
   const dueTotal = allCards.filter(card => isCardDue(progress[card.id], now)).length
-  const newTotal = allCards.filter(card => !progress[card.id]).length
   const practicedToday = allCards.filter(card => progress[card.id] && new Date(progress[card.id].lastReviewedAt).toDateString() === new Date(now).toDateString()).length
-  const deckDue = selectedSet?.cards.filter(card => isCardDue(progress[card.id], now)).length ?? 0
-  const deckNew = selectedSet?.cards.filter(card => !progress[card.id]).length ?? 0
   const filteredSets = useMemo(() => sets.filter(set => set.documentName.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
     .sort((a, b) => {
       const dueA = a.cards.filter(card => isCardDue(progress[card.id], now)).length
@@ -181,19 +210,42 @@ export function RevisionWorkspace() {
       return dueB - dueA || b.createdAt.localeCompare(a.createdAt)
     }), [sets, search, progress, now])
 
-  function beginStudy(set?: CardSet, includeFuture = false) {
-    const candidates = set?.cards || allCards
-    const selected = selectStudyCards(candidates, progress, now, 20, includeFuture)
-    if (!selected.length) return
-    setStudyIds(selected.map(card => card.id))
-    setCardIndex(0)
-    setRevealed(false)
+  const scope = selectedSet?.documentId ?? 'all'
+  const candidates = selectedSet?.cards ?? allCards
+  const queue = selectStudyCards(candidates, progress, now)
+  const newInQueue = queue.filter(card => !progress[card.id]).length
+  const pausedSession = paused[scope]
+  const canResume = pausedSession && pausedSession.ids.every(id => candidates.some(card => card.id === id))
+
+  function beginStudy() {
+    if (canResume) {
+      setStudyIds(pausedSession.ids)
+      setCardIndex(pausedSession.index)
+      setRevealed(pausedSession.revealed)
+      setRetryCounts(pausedSession.retries)
+      setSessionRatings(pausedSession.ratings)
+      setLastDifficultDocumentId(pausedSession.lastDifficult)
+    } else {
+      const selected = queue.length ? queue : selectStudyCards(candidates, progress, now, 20, true)
+      if (!selected.length) return
+      setStudyIds(selected.map(card => card.id))
+      setCardIndex(0)
+      setRevealed(false)
+      setRetryCounts({})
+      setSessionRatings({ again: 0, hard: 0, good: 0, easy: 0 })
+      setLastDifficultDocumentId(null)
+    }
     setFinished(false)
-    setRetryCounts({})
-    setSessionRatings({ again: 0, hard: 0, good: 0, easy: 0 })
-    setLastDifficultDocumentId(null)
-    setSaveError(false)
     setSessionOpen(true)
+  }
+
+  function pauseStudy() {
+    if (finished) { endSession(); return }
+    setPaused(previous => ({ ...previous, [scope]: {
+      ids: studyIds, index: cardIndex, revealed, retries: retryCounts,
+      ratings: sessionRatings, lastDifficult: lastDifficultDocumentId,
+    }}))
+    setSessionOpen(false)
   }
 
   function rateCard(rating: ReviewRating) {
@@ -241,6 +293,12 @@ export function RevisionWorkspace() {
   }, [cardIndex, finished, revealed, sessionOpen, studyIds.length])
 
   function clearProgress(set: CardSet) {
+    setPaused(previous => {
+      const remaining = { ...previous }
+      delete remaining[set.documentId]
+      delete remaining.all
+      return remaining
+    })
     const next = { ...progress }
     for (const card of set.cards) delete next[card.id]
     setProgress(next)
@@ -264,6 +322,7 @@ export function RevisionWorkspace() {
       clearProgress(selectedSet)
       setStudyIds([])
       setSessionOpen(false)
+      setRequestedId(null)
       setSelectedId(null)
       setConfirmAction(null)
       window.history.replaceState(null, '', '/flashcards')
@@ -289,16 +348,23 @@ export function RevisionWorkspace() {
   }
 
   function openSet(set: CardSet) {
+    setRequestedId(null)
     setSelectedId(set.documentId)
     window.history.replaceState(null, '', `/flashcards?document=${encodeURIComponent(set.documentId)}`)
   }
 
   function backToLibrary() {
+    setRequestedId(null)
     setSelectedId(null)
     window.history.replaceState(null, '', '/flashcards')
   }
 
   function endSession() {
+    setPaused(previous => {
+      const remaining = { ...previous }
+      delete remaining[scope]
+      return remaining
+    })
     setSessionOpen(false)
     setStudyIds([])
     setFinished(false)
@@ -308,22 +374,47 @@ export function RevisionWorkspace() {
   if (authLoading || !user || phase === 'loading') return <div role="status" className="flex min-h-[60vh] items-center justify-center gap-3 text-base text-[var(--cd-muted)]"><Loader2 className="size-5 animate-spin motion-reduce:animate-none" />{t('processing')}</div>
   if (phase === 'error') return <div role="alert" className="mx-auto max-w-xl px-5 py-20 text-center"><h1 className="font-editorial text-3xl text-[var(--cd-ink)]">{copy.loadFailed}</h1><Button onClick={() => void loadSets()} className="mt-6 min-h-11 bg-[var(--cd-brand)] text-white">{copy.retry}</Button></div>
 
-  return <div lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="min-h-[calc(100vh-4rem)] bg-[var(--cd-paper)] px-4 py-8 text-[var(--cd-ink)] sm:px-8 sm:py-12">
-    <div className="student-content">
-      {saveError && <p role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-base text-red-800">{adaptive.saveFailed}</p>}
+  const available = documents.filter(doc => doc.status === 'completed' && !sets.some(set => set.documentId === doc.id))
+  const requested = documents.find(doc => doc.id === requestedId)
+  const fr = language === 'fr'
+  const addCards = (doc: typeof documents[number]) => <Link key={doc.id} href={`/documents/${doc.id}${doc.status === 'completed' ? '?view=cards' : ''}`} className="cd-cover-link">
+    <CourseCover id={doc.id} />
+    <span className="min-w-0 flex-1">
+      <strong className="block break-words">{doc.file_name.replace(/\.pdf$/i, '')}</strong>
+      <span className="cd-meta">{doc.status === 'completed' ? copy.createCards : doc.status === 'failed' ? (fr ? 'Relancer l’analyse' : 'Retry analysis') : t('processing')}</span>
+    </span>
+    <ArrowRight className="size-5 shrink-0" />
+  </Link>
+  const start = <button type="button" className="cd-action" onClick={beginStudy}>
+    {canResume ? space.resume : queue.length ? space.startToday : space.practiceAnyway}<ArrowRight />
+  </button>
+  const metrics = <p className="mt-3 text-base leading-7">
+    {canResume ? `${space.question} ${pausedSession.index + 1} / ${pausedSession.ids.length}`
+      : queue.length ? <>
+        <strong>{queue.length} {cardLabel(queue.length)}</strong> {fr ? 'pour cette séance' : 'in this session'}
+        {newInQueue > 0 && (fr ? `, dont ${newInQueue} nouvelle${newInQueue > 1 ? 's' : ''}` : `, including ${newInQueue} new`)}
+      </> : space.readyLead}
+  </p>
+
+  return <div lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="cd-page">
+    <div>
+      {saveError && <p role="alert" className="cd-alert mb-6">{adaptive.saveFailed}</p>}
+      {requestedId && !selectedSet && <div className="cd-panel cd-row-list mb-6">
+        {requested ? addCards(requested) : <p role="alert" className="p-5">{fr ? 'Ce cours est indisponible.' : 'This document is unavailable.'}</p>}
+      </div>}
       {selectedSet ? <>
-        <button type="button" onClick={backToLibrary} className="inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-semibold text-[var(--cd-brand)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)]"><ArrowLeft className="size-4" />{space.courses}</button>
-        <header className="mt-5 border-b border-[var(--cd-line)] pb-9 sm:pb-12">
-          <p className="text-sm font-bold uppercase tracking-[.16em] text-[var(--cd-brand)]">{space.eyebrow}</p>
-          <h1 className="mt-3 max-w-3xl break-words text-3xl font-semibold leading-tight sm:text-4xl">{selectedSet.documentName.replace(/\.pdf$/i, '')}</h1>
-          <p className="mt-4 max-w-2xl text-base leading-7 text-[var(--cd-muted)]">{space.deckLead}</p>
-          <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-3 text-base"><span><strong className="font-semibold text-[var(--cd-ink)]">{deckDue}</strong> · {adaptive.dueToday}</span><span><strong className="font-semibold text-[var(--cd-ink)]">{deckNew}</strong> · {adaptive.newCards}</span><span>{selectedSet.cards.length} {cardLabel(selectedSet.cards.length)}</span></div>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Button onClick={() => studyIds.length && !finished ? setSessionOpen(true) : beginStudy(selectedSet, deckDue === 0)} className="min-h-12 bg-[var(--cd-brand)] px-6 text-white hover:bg-[var(--cd-brand-hover)]">{studyIds.length && !finished ? space.resume : deckDue ? space.startToday : space.practiceAnyway}<ArrowRight className="ms-2 size-4" /></Button>
-            <Link href={`/documents/${selectedSet.documentId}?view=tools&quiz=cards`} className="inline-flex min-h-12 items-center rounded-xl border border-[var(--cd-line)] bg-white px-5 text-sm font-bold text-[var(--cd-ink)] hover:border-[var(--cd-brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)]">{adaptive.priorityQuiz}</Link>
-            <Link href={`/documents/${selectedSet.documentId}`} className="inline-flex min-h-12 items-center rounded-xl px-4 text-sm font-semibold text-[var(--cd-brand)] hover:underline">{space.openCourse}</Link>
+        <button type="button" onClick={backToLibrary} className="cd-link mb-3"><ArrowLeft />{space.courses}</button>
+        <header className="cd-panel p-5 sm:p-8">
+          <div className="flex items-center gap-4"><CourseCover id={scope} />
+            <h1 className="cd-title">{selectedSet.documentName.replace(/\.pdf$/i, '')}</h1>
           </div>
-          <p className="mt-5 text-sm text-[var(--cd-muted)]">{adaptive.localProgress}</p>
+          {metrics}
+          <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-3 max-sm:[&>*]:w-full">
+            {start}
+            <Link href={`/documents/${scope}?view=tools&quiz=cards`} className="cd-outline">{adaptive.priorityQuiz}</Link>
+            <Link href={`/documents/${scope}`} className="cd-link">{space.openCourse}<ArrowRight /></Link>
+          </div>
+          <p className="cd-meta mt-4">{adaptive.localProgress}</p>
         </header>
 
         <section aria-labelledby="course-questions-title" className="py-10">
@@ -334,25 +425,69 @@ export function RevisionWorkspace() {
           <div className="mt-8 flex flex-wrap gap-3"><Button variant="outline" onClick={() => setConfirmAction('reset')} className="min-h-11 border-[var(--cd-line)] bg-white"><RotateCcw className="me-2 size-4" />{copy.resetProgress}</Button><Button variant="outline" onClick={() => setConfirmAction('delete')} className="min-h-11 border-[var(--cd-line)] bg-white text-red-700"><Trash2 className="me-2 size-4" />{copy.deleteCards}</Button></div>
         </section>
       </> : <>
-        <header className="grid gap-8 border-b border-[var(--cd-line)] pb-10 sm:pb-12 lg:grid-cols-[minmax(0,1fr)_240px] lg:items-end">
-          <div><p className="text-sm font-bold uppercase tracking-[.16em] text-[var(--cd-brand)]">{space.eyebrow}</p><h1 className="mt-3 max-w-3xl text-3xl font-semibold leading-tight sm:text-4xl">{sets.length && dueTotal === 0 ? space.readyTitle : space.homeTitle}</h1><p className="mt-5 max-w-2xl text-base leading-7 text-[var(--cd-muted)]">{sets.length && dueTotal === 0 ? space.readyLead : space.homeLead}</p>{sets.length > 0 && <div className="mt-7 flex flex-wrap items-center gap-4"><Button onClick={() => studyIds.length && !finished ? setSessionOpen(true) : beginStudy(undefined, dueTotal === 0)} className="min-h-12 bg-[var(--cd-brand)] px-6 text-white hover:bg-[var(--cd-brand-hover)]">{studyIds.length && !finished ? space.resume : dueTotal ? space.startToday : space.practiceAnyway}<ArrowRight className="ms-2 size-4" /></Button><span className="text-sm text-[var(--cd-muted)]">{adaptive.reviewLimit}</span></div>}</div>
-          {sets.length > 0 && <div className="grid grid-cols-3 gap-4 border-t border-[var(--cd-line)] pt-5 lg:grid-cols-1 lg:gap-3 lg:border-s lg:border-t-0 lg:py-1 lg:ps-7"><div><p className="font-editorial text-3xl tabular-nums sm:text-4xl">{dueTotal}</p><p className="mt-1 text-xs leading-5 text-[var(--cd-muted)] sm:text-sm">{adaptive.dueToday}</p></div><div><p className="font-editorial text-3xl tabular-nums sm:text-4xl">{newTotal}</p><p className="mt-1 text-xs leading-5 text-[var(--cd-muted)] sm:text-sm">{adaptive.newCards}</p></div><div><p className="font-editorial text-3xl tabular-nums sm:text-4xl">{practicedToday}</p><p className="mt-1 text-xs leading-5 text-[var(--cd-muted)] sm:text-sm">{space.practicedToday}</p></div></div>}
+        <header className="cd-page-heading">
+          <h1 className="cd-title">{t('flashcards')}</h1>
+          {practicedToday > 0 && <span className="cd-meta">{fr ? `${practicedToday} carte${practicedToday > 1 ? 's' : ''} révisée${practicedToday > 1 ? 's' : ''} aujourd’hui` : `${practicedToday} ${space.practicedToday.toLocaleLowerCase(language)}`}</span>}
         </header>
-
-        <section aria-labelledby="courses-title" className="py-10"><div className="flex flex-wrap items-end justify-between gap-5"><div><h2 id="courses-title" className="font-editorial text-3xl sm:text-4xl">{space.courses}</h2>{sets.length > 0 && <p className="mt-2 text-base text-[var(--cd-muted)]">{sets.length} {sets.length === 1 ? space.courseSingular : space.courseCount} · {allCards.length} {cardLabel(allCards.length)}</p>}</div>{sets.length > 4 && <label className="flex min-h-12 w-full max-w-xs items-center gap-3 rounded-xl border border-[var(--cd-line)] bg-white px-4 sm:w-auto"><Search className="size-4 text-[var(--cd-muted)]" /><span className="sr-only">{t('search')}</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder={t('search')} className="min-w-0 flex-1 bg-transparent text-base outline-none" /></label>}</div>
-          {sets.length ? filteredSets.length ? <div className="mt-6 divide-y divide-[var(--cd-line)] overflow-hidden rounded-2xl border border-[var(--cd-line)] bg-white">{filteredSets.map(set => { const due = set.cards.filter(card => isCardDue(progress[card.id], now)).length; return <button key={set.documentId} type="button" onClick={() => openSet(set)} className="group flex min-h-24 w-full items-center gap-4 px-5 py-5 text-start transition-colors duration-150 hover:bg-[#fff8f3] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--cd-brand)] motion-reduce:transition-none sm:px-7"><span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#fff0e6] text-[var(--cd-brand)]"><BookOpenText className="size-5" /></span><span className="min-w-0 flex-1"><span className="block break-words font-editorial text-xl leading-7 sm:text-2xl">{set.documentName.replace(/\.pdf$/i, '')}</span><span className="mt-1 block text-sm text-[var(--cd-muted)]">{set.cards.length} {cardLabel(set.cards.length)}<span className="ms-3 font-semibold text-[var(--cd-brand)] sm:hidden">{due} {adaptive.dueToday}</span></span></span><span className="hidden shrink-0 text-end text-sm font-semibold text-[var(--cd-brand)] sm:block">{due} {adaptive.dueToday}</span><ArrowRight className="hidden size-4 shrink-0 text-[var(--cd-brand)] transition-transform duration-150 group-hover:translate-x-1 motion-reduce:transition-none sm:block" /></button> })}</div> : <p className="mt-6 text-base text-[var(--cd-muted)]">{t('noResults')}</p> : <div className="mt-6 rounded-2xl border border-[var(--cd-line)] bg-white p-8 sm:p-10"><FileText className="size-9 text-[var(--cd-brand)]" /><h3 className="font-editorial mt-5 text-3xl">{space.noCoursesTitle}</h3><p className="mt-3 max-w-xl text-base leading-7 text-[var(--cd-muted)]">{space.noCoursesLead}</p><Link href="/documents" className="mt-6 inline-flex min-h-12 items-center gap-2 rounded-xl bg-[var(--cd-brand)] px-6 text-sm font-bold text-white hover:bg-[var(--cd-brand-hover)]">{t('viewMyDocuments')}<ArrowRight className="size-4" /></Link></div>}
-          {sets.length > 0 && <p className="mt-6 text-sm text-[var(--cd-muted)]">{adaptive.localProgress}</p>}
-        </section>
+        {sets.length > 0 ? <>
+          <section className="cd-feature">
+            <div className="min-w-0">
+              <p className="cd-kicker mb-4">{space.eyebrow}</p>
+              <h2>{dueTotal ? (fr ? 'Ta séance du jour' : 'Today’s review') : space.readyTitle}</h2>
+              {metrics}
+              {dueTotal > queue.length && <p className="mt-2">{dueTotal - queue.length} {fr ? 'autres cartes en attente' : 'more cards waiting'}</p>}
+              <div className="mt-5">{start}</div>
+            </div>
+            <StudyArt />
+          </section>
+          <section aria-labelledby="courses-title">
+            <div className="cd-section-heading">
+              <h2 id="courses-title" className="cd-heading">{space.courses}</h2>
+              {sets.length > 4 && <label className="flex min-h-12 w-full max-w-xs items-center gap-3 rounded-xl border border-[var(--cd-line)] bg-white px-4 focus-within:ring-2 focus-within:ring-[var(--cd-brand)]">
+                <Search className="size-4 shrink-0" aria-hidden /><span className="sr-only">{t('search')}</span>
+                <input value={search} onChange={event => setSearch(event.target.value)} placeholder={t('search')} className="min-w-0 flex-1 bg-transparent outline-none" />
+              </label>}
+            </div>
+            <div className="cd-panel cd-row-list">
+              {filteredSets.length ? filteredSets.map(set => {
+                const due = set.cards.filter(card => isCardDue(progress[card.id], now)).length
+                return <button key={set.documentId} type="button" onClick={() => openSet(set)} className="cd-cover-link w-full text-start">
+                  <CourseCover id={set.documentId} />
+                  <span className="min-w-0 flex-1">
+                    <span className="cd-book-title block break-words">{set.documentName.replace(/\.pdf$/i, '')}</span>
+                    <span className="cd-meta">{set.cards.length} {cardLabel(set.cards.length)} · {paused[set.documentId] ? space.resume : `${due} ${adaptive.dueToday.toLocaleLowerCase(language)}`}</span>
+                  </span>
+                  <ArrowRight className="size-5 shrink-0" />
+                </button>
+              }) : <p className="p-5">{t('noResults')}</p>}
+            </div>
+            <p className="cd-meta mt-4">{adaptive.localProgress}</p>
+          </section>
+          {available.length > 0 && <details className="mt-6">
+            <summary className="min-h-11 cursor-pointer py-3 font-semibold">{fr ? 'Créer des cartes pour un autre cours' : 'Create cards for another document'}</summary>
+            <div className="cd-panel cd-row-list">{available.map(addCards)}</div>
+          </details>}
+        </> : !documents.length ? <div className="cd-feature"><div>
+          <p className="cd-kicker mb-4">{space.eyebrow}</p>
+          <h2>{fr ? 'Crée tes premières cartes' : 'Make your first flashcards'}</h2>
+          <p className="mt-3">{space.noCoursesLead}</p>
+          <ImportDocumentButton className="cd-action mt-6" />
+        </div><StudyArt /></div> : !requested && <section>
+          <h2 className="cd-heading">{available.length ? (fr ? 'Quel cours veux-tu mémoriser ?' : 'Which course would you like to study?') : t('myDocuments')}</h2>
+          <p className="mb-6 mt-3">{available.length ? (fr ? 'Choisis un PDF déjà importé pour créer tes premières cartes.' : 'Choose an existing PDF to create your first cards.') : (fr ? 'Termine la préparation du PDF pour créer tes cartes.' : 'Finish preparing your PDF before creating cards.')}</p>
+          <div className="cd-panel cd-row-list">{(available.length ? available : documents).map(addCards)}</div>
+        </section>}
       </>}
     </div>
 
-    <Dialog open={sessionOpen} onOpenChange={setSessionOpen}>
+    <Dialog open={sessionOpen} onOpenChange={open => { if (!open) pauseStudy() }}>
       <DialogContent lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} closeLabel={space.pause} className="left-0 top-0 block h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 overflow-y-auto rounded-none border-0 bg-[var(--cd-paper)] p-0 shadow-none data-[state=open]:animate-none data-[state=closed]:animate-none sm:rounded-none">
         <div className="flex min-h-[100dvh] flex-col">
-          <header className="border-b border-[var(--cd-line)] bg-white px-5 py-4 pr-16 sm:px-8 sm:pr-16"><div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3"><div className="min-w-0"><DialogTitle className="font-editorial text-xl text-[var(--cd-ink)] sm:text-2xl">{space.sessionTitle}</DialogTitle><DialogDescription className="mt-1 max-w-[180px] truncate text-xs text-[var(--cd-muted)] sm:max-w-xs sm:text-sm">{finished ? space.finishLead : activeSet?.documentName}</DialogDescription></div><bdi dir="ltr" className="text-sm font-semibold tabular-nums text-[var(--cd-ink)]">{finished ? studyIds.length : cardIndex + 1} / {studyIds.length}</bdi></div></header>
+          <header className="border-b border-[var(--cd-line)] bg-white px-5 py-4 pr-16 sm:px-8 sm:pr-16"><div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3"><div className="min-w-0"><DialogTitle className="font-editorial text-xl text-[var(--cd-ink)] sm:text-2xl">{space.sessionTitle}</DialogTitle><DialogDescription className="mt-1 max-w-[180px] truncate text-xs text-[var(--cd-muted)] sm:max-w-xs sm:text-sm">{finished ? (saveError ? adaptive.saveFailed : space.finishLead) : activeSet?.documentName}</DialogDescription></div><bdi dir="ltr" className="text-sm font-semibold tabular-nums text-[var(--cd-ink)]">{finished ? studyIds.length : cardIndex + 1} / {studyIds.length}</bdi></div></header>
+          {saveError && <p role="alert" className="cd-alert">{adaptive.saveFailed}</p>}
           <div className="h-1 w-full bg-[#eadbd3]" role="progressbar" aria-label={space.sessionTitle} aria-valuemin={0} aria-valuemax={studyIds.length} aria-valuenow={finished ? studyIds.length : cardIndex}><div className="h-full bg-[var(--cd-brand)] transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${studyIds.length ? ((finished ? studyIds.length : cardIndex) / studyIds.length) * 100 : 0}%` }} /></div>
-          {finished ? <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-5 py-12 text-center"><span className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-[#ebf1e8] text-[#496746]"><Check className="size-7" /></span><h2 className="font-editorial mt-6 text-4xl text-[var(--cd-ink)] sm:text-5xl">{adaptive.reviewComplete}</h2><p className="mx-auto mt-4 max-w-lg text-base leading-7 text-[var(--cd-muted)]">{space.finishLead}</p><p className="mt-7 text-sm font-semibold text-[var(--cd-muted)]">{Object.values(sessionRatings).reduce((sum, count) => sum + count, 0)} {space.answerCount}</p><div className="mt-4 flex justify-center gap-5 text-sm"><span>{adaptive.again} · {sessionRatings.again}</span><span>{adaptive.hard} · {sessionRatings.hard}</span><span>{adaptive.good} · {sessionRatings.good}</span><span>{adaptive.easy} · {sessionRatings.easy}</span></div><div className="mt-9 flex flex-wrap justify-center gap-3">{lastDifficultDocumentId && <Link href={`/documents/${lastDifficultDocumentId}?view=tools&quiz=cards`} className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-[var(--cd-brand)] px-6 text-sm font-bold text-white hover:bg-[var(--cd-brand-hover)]">{adaptive.priorityQuiz}<ArrowRight className="size-4" /></Link>}<Button variant="outline" onClick={endSession} className="min-h-12 border-[var(--cd-line)] bg-white px-6">{space.courses}</Button></div></div> : <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-5 py-8 sm:px-8 sm:py-12"><div className="mb-5"><p className="text-sm font-bold uppercase tracking-[.16em] text-[var(--cd-brand)]">{space.question} {cardIndex + 1}</p></div><section key={`${activeCardId}-${cardIndex}-${revealed}`} className={`study-card-motion rounded-3xl border border-[var(--cd-line)] bg-white px-5 py-7 sm:px-10 sm:py-12 ${revealed ? 'study-card-reveal' : ''}`}><p className="text-sm font-semibold text-[var(--cd-muted)]">{space.thinkFirst}</p><h2 ref={cardHeadingRef} tabIndex={-1} className="mt-5 min-h-24 break-words text-2xl font-semibold leading-relaxed text-[var(--cd-ink)] outline-none sm:text-3xl">{activeCard?.question}</h2>{revealed && <div className="mt-6 border-t border-[var(--cd-line)] pt-6"><p className="mb-3 text-sm font-semibold text-[var(--cd-brand)]">{t('answer')}</p><p className="whitespace-pre-wrap break-words text-lg leading-8 text-[var(--cd-ink)]">{activeCard?.answer}</p></div>}{revealed && activeCard?.sourceRef && <details className="group/source mt-6 border-t border-[var(--cd-line)] pt-3"><summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-semibold text-[var(--cd-brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)] [&::-webkit-details-marker]:hidden">{copy.source}<ChevronDown className="size-4 transition-transform group-open/source:rotate-180 motion-reduce:transition-none" /></summary><p className="mt-2 text-sm leading-6 text-[var(--cd-muted)]">{activeCard.sourceRef}</p>{sourcePage(activeCard.sourceRef) && <Link href={`/documents/${activeCard.documentId}?page=${sourcePage(activeCard.sourceRef)}`} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-[var(--cd-brand)] hover:underline">{space.openPdf}<ArrowRight className="ms-1 size-4" /></Link>}</details>}</section>{revealed && activeCard ? <div className="mt-7"><p className="text-base font-semibold text-[var(--cd-ink)]">{space.ratePrompt}</p><p className="mt-1 text-sm leading-6 text-[var(--cd-muted)]">{adaptive.ratingHint}</p><div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{(['again', 'hard', 'good', 'easy'] as const).map((rating, index) => <button key={rating} type="button" onClick={() => rateCard(rating)} aria-keyshortcuts={String(index + 1)} className="min-h-20 rounded-xl border border-[var(--cd-line)] bg-white px-4 py-3 text-start transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 hover:border-[var(--cd-brand)] hover:bg-[#fff4ee] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)] motion-reduce:transform-none motion-reduce:transition-none"><span className="block text-base font-bold text-[var(--cd-ink)]">{adaptive[rating]}</span><span className="mt-1 block text-sm text-[var(--cd-muted)]">{relativeDate(scheduleReview(progress[activeCard.id], rating, now).dueAt, language, now)}</span></button>)}</div></div> : <Button onClick={() => setRevealed(true)} className="mt-7 min-h-12 self-start bg-[var(--cd-brand)] px-7 text-white hover:bg-[var(--cd-brand-hover)]">{space.showAnswer}<ArrowRight className="ms-2 size-4" /></Button>}</div>}
-          <footer className="border-t border-[var(--cd-line)] px-5 py-4 text-sm text-[var(--cd-muted)] sm:px-8"><div className="mx-auto flex max-w-5xl flex-wrap justify-between gap-2"><span>{adaptive.localProgress}</span><span>{finished ? space.pause : adaptive.keyboardHint}</span></div></footer>
+          {finished ? <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-5 py-12 text-center"><span className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-[#ebf1e8] text-[#496746]"><Check className="size-7" /></span><h2 className="font-editorial mt-6 text-4xl text-[var(--cd-ink)] sm:text-5xl">{adaptive.reviewComplete}</h2><p className="mx-auto mt-4 max-w-lg text-base leading-7 text-[var(--cd-muted)]">{saveError ? adaptive.saveFailed : space.finishLead}</p><p className="mt-7 text-sm font-semibold text-[var(--cd-muted)]">{Object.values(sessionRatings).reduce((sum, count) => sum + count, 0)} {space.answerCount}</p><div className="mt-4 flex flex-wrap justify-center gap-4 text-sm"><span>{adaptive.again} · {sessionRatings.again}</span><span>{adaptive.hard} · {sessionRatings.hard}</span><span>{adaptive.good} · {sessionRatings.good}</span><span>{adaptive.easy} · {sessionRatings.easy}</span></div><div className="mt-9 flex flex-wrap justify-center gap-3">{lastDifficultDocumentId && <Link href={`/documents/${lastDifficultDocumentId}?view=tools&quiz=cards`} className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-[var(--cd-brand)] px-6 text-sm font-bold text-white hover:bg-[var(--cd-brand-hover)]">{adaptive.priorityQuiz}<ArrowRight className="size-4" /></Link>}<Button variant="outline" onClick={endSession} className="min-h-12 border-[var(--cd-line)] bg-white px-6">{space.courses}</Button></div></div> : <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-5 py-5 sm:px-8 sm:py-12"><div className="mb-3"><p className="text-sm font-bold uppercase tracking-[.16em] text-[var(--cd-brand)]">{space.question} {cardIndex + 1}</p></div><section key={`${activeCardId}-${cardIndex}-${revealed}`} className={`study-card-motion rounded-3xl border border-[var(--cd-line)] bg-white px-5 py-5 sm:px-10 sm:py-10 ${revealed ? 'study-card-reveal' : ''}`}>{!revealed && <p className="text-sm font-semibold text-[var(--cd-muted)]">{space.thinkFirst}</p>}<h2 ref={cardHeadingRef} tabIndex={-1} className="break-words text-xl font-semibold leading-snug text-[var(--cd-ink)] outline-none sm:text-3xl [&:not(:first-child)]:mt-4">{activeCard?.question}</h2>{revealed && <div className="mt-4 border-t border-[var(--cd-line)] pt-4"><p className="mb-2 text-sm font-semibold text-[var(--cd-brand)]">{t('answer')}</p><p className="whitespace-pre-wrap break-words text-lg leading-8 text-[var(--cd-ink)]">{activeCard?.answer}</p></div>}{revealed && activeCard?.sourceRef && <details className="group/source mt-3 border-t border-[var(--cd-line)] pt-1"><summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-semibold text-[var(--cd-brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)] [&::-webkit-details-marker]:hidden">{copy.source}<ChevronDown className="size-4 transition-transform group-open/source:rotate-180 motion-reduce:transition-none" /></summary><p className="mt-2 text-sm leading-6 text-[var(--cd-muted)]">{activeCard.sourceRef}</p>{sourcePage(activeCard.sourceRef) && <Link href={`/documents/${activeCard.documentId}?page=${sourcePage(activeCard.sourceRef)}`} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-[var(--cd-brand)] hover:underline">{space.openPdf}<ArrowRight className="ms-1 size-4" /></Link>}</details>}</section>{revealed && activeCard ? <div className="mt-5"><p className="text-base font-semibold text-[var(--cd-ink)]">{space.ratePrompt}</p><p className="mt-1 text-sm leading-6 text-[var(--cd-muted)]">{adaptive.ratingHint}</p><div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{(['again', 'hard', 'good', 'easy'] as const).map((rating, index) => <button key={rating} type="button" onClick={() => rateCard(rating)} aria-keyshortcuts={String(index + 1)} className="min-h-16 rounded-xl border border-[var(--cd-line)] bg-white px-4 py-2 sm:min-h-20 text-start transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 hover:border-[var(--cd-brand)] hover:bg-[#fff4ee] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)] motion-reduce:transform-none motion-reduce:transition-none"><span className="block text-base font-bold text-[var(--cd-ink)]">{adaptive[rating]}</span><span className="mt-1 block text-sm text-[var(--cd-muted)]">{relativeDate(scheduleReview(progress[activeCard.id], rating, now).dueAt, language, now)}</span></button>)}</div></div> : <Button onClick={() => setRevealed(true)} className="mt-6 min-h-12 w-full self-start sm:w-auto bg-[var(--cd-brand)] px-7 text-white hover:bg-[var(--cd-brand-hover)]">{space.showAnswer}<ArrowRight className="ms-2 size-4" /></Button>}</div>}
+          <footer className="border-t border-[var(--cd-line)] px-5 py-4 text-sm text-[var(--cd-muted)] sm:px-8"><div className="mx-auto flex max-w-5xl flex-wrap justify-between gap-2"><span>{adaptive.localProgress}</span>{!finished && <span className="hidden sm:inline">{adaptive.keyboardHint}</span>}</div></footer>
         </div>
       </DialogContent>
     </Dialog>

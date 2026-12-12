@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight, Layers3, Loader2, Sparkles } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
@@ -17,18 +17,19 @@ import type { StudyPdfLocale } from '@/lib/study-pdf-locales'
 
 export type Flashcard = { id: string; question: string; answer: string; sourceRef?: string }
 
-export function Flashcards({ documentId, onFlashcardsChange }: {
+export function Flashcards({ documentId, onFlashcardsChange, onStateChange }: {
   documentId: string
+  onStateChange: (state: 'loading' | 'ready' | 'error') => void
   onFlashcardsChange?: (flashcards: Flashcard[]) => void
 }) {
   const [cards, setCards] = useState<Flashcard[]>([])
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [count, setCount] = useState(20)
+  const [count, setCount] = useState(10)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [justCreated, setJustCreated] = useState(false)
   const { t, language } = useLanguage()
-  const { profile } = useAuth()
+  const { profile, refreshProfile } = useAuth()
   const { toast } = useToast()
   const c = studyFlowCopy[language as StudyPdfLocale] || studyFlowCopy.en
   const adaptive = adaptiveStudyCopy[language as StudyPdfLocale] || adaptiveStudyCopy.en
@@ -63,6 +64,8 @@ export function Flashcards({ documentId, onFlashcardsChange }: {
 
   useEffect(() => { onFlashcardsChange?.(cards) }, [cards, onFlashcardsChange])
 
+  useEffect(() => { onStateChange(state) }, [state, onStateChange])
+
   async function generateCards() {
     setGenerating(true)
     try {
@@ -72,13 +75,14 @@ export function Flashcards({ documentId, onFlashcardsChange }: {
       })
       const result = await response.json().catch(() => ({}))
       if (!response.ok) {
-        if (response.status === 403 && ['insufficient_pages', 'daily_limit_reached', 'quota_exceeded'].includes(result.code)) {
+        if (response.status === 403 && ['insufficient_pages', 'monthly_limit_reached', 'daily_limit_reached', 'quota_exceeded'].includes(result.code)) {
           throw new Error(t('insufficientPages'))
         }
         throw new Error(result.code === 'generation_incomplete' ? adaptive.generationIncomplete : result.code === 'subscription_expired' ? t('accessExpired') :
           response.status === 503 || result.error === 'Document unavailable' ? t('notAvailable') : t('unexpectedError'))
       }
       setDialogOpen(false)
+      void refreshProfile().catch(() => undefined)
       setJustCreated(true)
       if (!await loadCards()) throw new Error(c.loadFailed)
       window.dispatchEvent(new Event('cramdesk:flashcards-changed'))
@@ -89,26 +93,30 @@ export function Flashcards({ documentId, onFlashcardsChange }: {
     }
   }
 
-  return <section className="rounded-2xl border border-[var(--cd-line)] bg-white p-5 sm:p-6" aria-labelledby="document-flashcards-title">
-    <div className="flex items-start gap-3"><span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#fff0e6] text-[var(--cd-brand)]"><Layers3 className="size-5" /></span><div><h3 id="document-flashcards-title" className="font-editorial text-2xl text-[var(--cd-ink)]">{t('flashcards')}</h3><p className="mt-1 text-base leading-6 text-[var(--cd-muted)]">{t('flashcardsDesc')}</p></div></div>
+  const fr = language === 'fr'
+  return <section className="cd-panel p-5 sm:p-8" aria-labelledby="document-flashcards-title">
+    <h2 id="document-flashcards-title" className="cd-heading">
+      {cards.length ? `${cards.length} ${fr ? 'carte' : 'card'}${cards.length > 1 ? 's' : ''}` : (fr ? 'Cartes de révision' : 'Flashcards')}
+    </h2>
     {state === 'loading' && <p role="status" className="mt-5 flex items-center gap-2 text-sm text-[var(--cd-muted)]"><Loader2 className="size-4 animate-spin" />{t('processing')}</p>}
     {state === 'error' && <div role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>{c.loadFailed}</p><Button type="button" variant="outline" onClick={() => void loadCards()} className="mt-3 min-h-11">{c.retry}</Button></div>}
     {state === 'ready' && <>
-      <p className="mt-5 text-sm font-semibold text-[var(--cd-ink)]">{cards.length} {t('cards')} · {c.savedCards}</p>
-      {justCreated && <p role="status" className="mt-3 rounded-xl border border-green-200 bg-green-50 p-3 text-sm text-green-800">{cards.length} {t('cards')} · {c.savedCards}</p>}
+      {justCreated ? <p role="status" className="mt-3 flex items-center gap-2 text-sm text-green-800"><CheckCircle2 className="size-4" />{c.savedCards}</p> :
+        <p className="cd-meta mt-3">{cards.length ? (fr ? 'Révise à ton rythme. Les cartes difficiles reviennent plus souvent.' : 'Study at your own pace. Difficult cards come back more often.') :
+          (fr ? 'Transforme les points clés de ce cours en questions et retourne chaque carte pour vérifier ta réponse.' : 'Turn the key ideas in this PDF into questions. Flip each card to check your answer.')}</p>}
       <div className="mt-5 flex flex-wrap gap-3">
-        {cards.length > 0 && <Link href={`/flashcards?document=${encodeURIComponent(documentId)}`} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[var(--cd-brand)] px-5 text-sm font-bold text-white hover:bg-[var(--cd-brand-hover)]">{c.openCards}<ArrowRight className="size-4" /></Link>}
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild><Button type="button" variant={cards.length ? 'outline' : 'default'} className={cards.length ? 'min-h-11 rounded-full border-[var(--cd-line)]' : 'min-h-11 rounded-full bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]'}>{cards.length ? t('regenerate') : c.createCards}</Button></DialogTrigger>
-          <DialogContent lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="max-h-[90dvh] overflow-y-auto border-[var(--cd-line)] bg-[var(--cd-paper)] sm:max-w-md">
+        {cards.length > 0 && <Link href={`/flashcards?document=${encodeURIComponent(documentId)}`} className="cd-action">{c.openCards}<ArrowRight className="size-4" /></Link>}
+        <Dialog open={dialogOpen} onOpenChange={open => { if (!generating) setDialogOpen(open) }}>
+          <DialogTrigger asChild><Button type="button" variant={cards.length ? 'outline' : 'default'} className={cards.length ? 'cd-outline' : 'cd-action'}>{cards.length ? t('regenerate') : c.createCards}</Button></DialogTrigger>
+          <DialogContent closeLabel={fr ? 'Fermer' : 'Close'} lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="max-h-[90dvh] w-[calc(100%-24px)] overflow-y-auto rounded-2xl sm:rounded-2xl border-[var(--cd-line)] bg-[var(--cd-paper)] sm:max-w-md">
             <DialogHeader><DialogTitle className="font-editorial text-2xl">{c.createCards}</DialogTitle><DialogDescription>{t('flashcardsDesc')}</DialogDescription></DialogHeader>
             <div className="space-y-4 py-3">
               <label htmlFor="document-card-count" className="block text-sm font-bold">{t('numberOfCards')}</label>
-              <div className="flex items-center gap-4"><input id="document-card-count" type="range" min={5} max={maxCount} step={5} value={safeCount} onChange={event => setCount(Number(event.target.value))} className="min-w-0 flex-1 accent-[var(--cd-brand)]" /><output htmlFor="document-card-count" className="w-10 text-center text-xl font-bold tabular-nums">{safeCount}</output></div>
+              <div className="flex items-center gap-4"><input id="document-card-count" type="range" min={5} max={maxCount} step={5} value={safeCount} onChange={event => setCount(Number(event.target.value))} className="min-h-11 min-w-0 flex-1 accent-[var(--cd-brand)]" /><output htmlFor="document-card-count" className="w-10 text-center text-xl font-bold tabular-nums">{safeCount}</output></div>
               <p className="text-sm text-[var(--cd-muted)]">{t('pageCost').replace('{count}', String(Math.ceil(safeCount / 5)))}</p>
               {cards.length > 0 && <p className="rounded-xl border border-[#e9cdbd] bg-[#fff4ec] p-3 text-sm text-[#734b40]">{c.replaceWarning}</p>}
             </div>
-            <DialogFooter><Button type="button" onClick={() => void generateCards()} disabled={generating} className="min-h-11 w-full bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]">{generating ? <><Loader2 className="me-2 size-4 animate-spin" />{t('generatingCards')}</> : <><Sparkles className="me-2 size-4" />{t('generate')} {safeCount} {t('cards')}</>}</Button></DialogFooter>
+            <DialogFooter><Button type="button" onClick={() => void generateCards()} disabled={generating} className="min-h-11 w-full bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]">{generating ? <><Loader2 className="me-2 size-4 animate-spin" />{t('generatingCards')}</> : <>{t('generate')} {safeCount} {t('cards')}</>}</Button></DialogFooter>
           </DialogContent>
         </Dialog>
       </div>
