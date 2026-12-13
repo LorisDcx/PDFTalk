@@ -242,7 +242,18 @@
 .cd-voice-center { display:grid; justify-items:center; align-content:center; flex:1; gap:24px; min-height:154px; text-align:center; }
 .cd-caption { min-height:72px; max-height:136px; overflow-y:auto; overscroll-behavior:contain; text-align:center; line-height:1.55; color:var(--cd-muted); }
 .cd-voice[data-state=speaking] .cd-caption { color:var(--cd-ink); }
-.cd-voice-controls { flex:none; justify-content:center; gap:12px; min-height:60px; }
+.cd-voice-controls { flex:none; justify-content:center; flex-wrap:wrap; gap:8px; min-height:56px; width:100%; }
+.cd-voice-controls .cd-handsfree,.cd-voice-controls .cd-hangup { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px; padding:0 12px; font-size:.875rem; font-weight:550; border:1px solid var(--cd-line); border-radius:22px; white-space:nowrap; }
+.cd-voice-controls .cd-handsfree:hover { background:var(--cd-paper); color:var(--cd-brand-hover); }
+.cd-voice-controls .cd-hangup { color:white; background:#a62825; width:44px; border:0; }
+.cd-voice-controls .cd-hangup:hover { background:#7e211c; }
+.cd-voice-controls .cd-mic:has([role=alert]) { flex-basis:100%; }
+@media (max-height:820px) {
+  .cd-voice { gap:10px; }
+  .cd-voice .cd-voice-center { min-height:116px; gap:12px; }
+  .cd-voice .cd-orb { width:min(14dvh,108px); }
+  .cd-voice .cd-caption { max-height:98px; }
+}
 .cd-voice-controls .cd-mic { justify-content:center; gap:12px; }
 .cd-voice-controls .cd-mic button:first-child { width:56px; height:56px; background:var(--cd-brand); color:white; }
 .cd-voice-controls .cd-mic button:first-child svg { width:22px; height:22px; }

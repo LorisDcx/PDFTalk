@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { createAdminClient } from './supabase/admin'
-import { getPlanLimits } from './plans'
+import { getPlanLimits, voiceLimits } from './plans'
 
 export function coachingDailyLimit(plan: string | null, trial: boolean) {
   return trial ? 10 : getPlanLimits(plan).includedCoachingPerDay
@@ -32,7 +32,8 @@ async function reserveSlot(userId: string, now: Date, kind: 'dictation' | 'coach
     if (error || !profile) return { code: 'service_unavailable' } as const
     const trial = profile.subscription_status === 'trialing' && new Date(profile.trial_end_at) > now
     if (!trial && profile.subscription_status !== 'active') return { code: 'subscription_expired' } as const
-    const limit = kind === 'voice' ? 3 : kind === 'dictation' ? 10 : coachingDailyLimit(profile.current_plan, trial)
+    const limit = kind === 'coaching' ? coachingDailyLimit(profile.current_plan, trial)
+      : voiceLimits(profile.current_plan, trial)[kind]
     const day = now.toISOString().slice(0, 10)
     const resetAt = new Date(`${day}T00:00:00.000Z`); resetAt.setUTCDate(resetAt.getUTCDate() + 1)
     const ids = Array.from({ length: limit }, (_, index) => coachingSlotId(userId, kind === 'coaching' ? day : `${kind}:${day}`, index, process.env.SUPABASE_SERVICE_ROLE_KEY!))

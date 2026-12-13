@@ -214,6 +214,11 @@ export default function BillingPage() {
               </p>
               <ul className="mb-6 flex-1 space-y-3">
                 {[...plan.featureKeys.filter(key => !key.startsWith('planFeaturePages')).map(key => t(key)),
+                  ({
+                    fr: 'Réponses vocales Cedar par jour', en: 'Cedar voice replies per day', es: 'Respuestas de voz Cedar al día',
+                    de: 'Cedar-Sprachantworten pro Tag', it: 'Risposte vocali Cedar al giorno', pt: 'Respostas de voz Cedar por dia',
+                    zh: '每日 Cedar 语音回复次数', ja: 'Cedar の音声回答（1日）', ar: 'ردود Cedar الصوتية يوميًا',
+                  })[language] + ' · ' + new Intl.NumberFormat(language).format(plan.tutorVoicesPerDay),
                   t('humanizerCreditsPerMonth').replace('{count}', new Intl.NumberFormat(language).format(plan.humanizerCredits)),
                 ].map(feature => <li key={feature} className="flex items-start gap-2 text-sm leading-5">
                   <Check className="mt-0.5 size-4 shrink-0 text-[#497257]" aria-hidden />{feature}

@@ -8,6 +8,7 @@ import { selectDocumentContext, verifySourceQuote, wholeCourseContext } from '@/
 import { studyLanguageNames } from '@/lib/study-language'
 import { formatChatAnswer, isRenderableChatAnswer } from '@/lib/chat-answer-format'
 import { learningCost, learningTokenLimit } from '@/lib/learning-cost'
+import { streamTutorReply, tutorStreamType } from '@/lib/tutor-stream'
 import { speakLesson } from '@/lib/learning-speech'
 import { reserveIncludedCoaching, reserveTutorVoice } from '@/lib/learning-coaching'
 import { isCourseQuestion } from '@/lib/course-question-quality'
@@ -79,13 +80,24 @@ export async function POST(request: NextRequest) {
       // Only synthesize a bounded tutor reply. A failed voice must never
       // discard a successful text turn or trigger the paid lesson audio flow.
       let audio: string | undefined
+      let voiceRemaining: number | undefined
+      let voiceLimit: number | undefined
       let fallback: 'limit' | 'unavailable' | undefined
       if (spoken && input.synthesize) {
         fallback = 'unavailable'
         if (answer.length <= 420 && !request.signal.aborted) {
           const slot = await reserveTutorVoice(access.user.id)
+          voiceRemaining = slot.remaining
+          voiceLimit = slot.limit
           if (slot.code === 'voice_daily_limit') fallback = 'limit'
           if (!slot.code) {
+            if (request.headers.get('accept') === tutorStreamType) {
+              const reply = { answer, mastered: false, voiceRemaining, voiceLimit,
+                pagesUsed: 0, includedRequestsRemaining: allowance?.remaining,
+                includedRequestsLimit: allowance?.limit, resetAt: allowance?.resetAt }
+              return streamTutorReply(reply, request.signal, (signal, push) =>
+                speakLesson(answer, 'cedar', studyLanguageNames[input.language], signal, true, push))
+            }
             try {
               const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)])
               const wav = await speakLesson(answer, 'cedar', studyLanguageNames[input.language], signal, true)
@@ -94,7 +106,7 @@ export async function POST(request: NextRequest) {
           }
         }
       }
-      data = { ...feedback, answer, audio, fallback, mastered: input.mode === 'evaluate' && feedback.mastered }
+      data = { ...feedback, answer, audio, fallback, voiceRemaining, voiceLimit, mastered: input.mode === 'evaluate' && feedback.mastered }
     }
     const failure = input.action === 'coach' ? null : await chargeLearningGeneration(access)
     if (failure) return failure

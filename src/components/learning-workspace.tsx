@@ -9,9 +9,10 @@ import { Markdown } from './learning-markdown'
 import { LearningTutor } from './learning-tutor'
 import { answerFields, courseHeading, numberedAnswers } from '@/lib/learning-presentation'
 import { Button } from '@/components/ui/button'
+import { readTutorReply, tutorStreamType, type VoiceSink } from '@/lib/tutor-stream'
 import { spokenText } from '@/lib/learning-voice'
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { LearningAudio } from '@/components/learning-audio'
+import { LearningAudio, useLessonRecordings } from '@/components/learning-audio'
 import { useAuth } from '@/components/auth-provider'
 import { useLanguage } from '@/lib/i18n'
 import { learningCopy, learningError } from '@/lib/learning-copy'
@@ -41,6 +42,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   const [editing, setEditing] = useState(startNew)
   const initialEdit = useRef(startNew)
   const [pending, setPending] = useState<LearningRequest['action'] | null>(null)
+  const lessonAudio = useLessonRecordings()
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [programOpen, setProgramOpen] = useState(false)
   const programId = useId()
@@ -105,7 +107,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   const title = session ? courseHeading(session.plan.title, fr) : null
 
   const refreshUsage = () => { void refreshProfile().catch(() => {}) }
-  const request = async (input: LearningRequest) => {
+  const request = async (input: LearningRequest, sink?: VoiceSink) => {
     if (busyRef.current) return null
     busyRef.current = true
     const controller = new AbortController()
@@ -114,11 +116,13 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     setErrorCode(null)
     setErrorAction(input.action)
     try {
+      const stream = sink && input.action === 'coach' && input.synthesize
       const response = await fetch('/api/learn', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input), signal: controller.signal,
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: stream ? tutorStreamType : 'application/json' },
+        body: JSON.stringify(input), signal: sink ? AbortSignal.any([controller.signal, sink.signal]) : controller.signal,
       })
-      const data = await response.json()
+      const data = response.ok && sink && response.headers.get('Content-Type')?.startsWith(tutorStreamType)
+        ? await readTutorReply(response, sink) : await response.json()
       if (!response.ok) { setErrorCode(data.code || 'ai_unavailable'); return null }
       if (controller.signal.aborted) return null
       if (input.action === 'plan') learningPlanSchema.parse(data.plan)
@@ -127,7 +131,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
       refreshUsage()
       return data
     } catch {
-      if (!controller.signal.aborted) setErrorCode('ai_unavailable')
+      if (!controller.signal.aborted && !sink?.signal.aborted) setErrorCode('ai_unavailable')
       return null
     } finally {
       busyRef.current = false
@@ -152,13 +156,13 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     if (!data) return
     setSession(previous => previous ? { ...previous, lessons: { ...previous.lessons, [previous.activeStep]: data.lesson } } : previous)
   }
-  const coach = async (mode: 'question' | 'evaluate', message?: string, voice?: 'device' | 'cedar') => {
+  const coach = async (mode: 'question' | 'evaluate', message?: string, voice?: 'device' | 'cedar', sink?: VoiceSink) => {
     if (!session || !lesson || (mode === 'evaluate' && !canEvaluate)) return null
     const content = mode === 'evaluate' ? numberedAnswers(answers) : message
     if (!content?.trim()) return null
     const history = (session.conversations[session.activeStep] || []).slice(-4)
     setCoachMode(mode)
-    const data = await request({ action: 'coach', documentId, language, profile: session.profile, step: session.plan.steps[session.activeStep], lesson: session.lessons[session.activeStep], question: content, mode, history, spoken: !!voice, synthesize: voice === 'cedar' })
+    const data = await request({ action: 'coach', documentId, language, profile: session.profile, step: session.plan.steps[session.activeStep], lesson: session.lessons[session.activeStep], question: content, mode, history, spoken: !!voice, synthesize: voice === 'cedar' }, sink)
     if (!data) return null
     setSession(previous => {
       if (!previous) return previous
@@ -171,7 +175,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
         adaptation: mode === 'evaluate' ? data.answer : previous.adaptation }
     })
     if (mode === 'evaluate') requestAnimationFrame(() => feedbackRef.current?.focus())
-    return { text: data.narration || spokenText(data.answer), audio: data.audio, fallback: data.fallback }
+    return { text: data.narration || spokenText(data.answer), audio: data.audio, fallback: data.fallback, remaining: data.voiceRemaining, limit: data.voiceLimit }
   }
   const selectStep = (index: number) => {
     if (!session || pending || voiceBusy || (index > 0 && !session.completed.includes(index - 1))) return
@@ -227,7 +231,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     busy={voiceBusy} onBusy={setVoiceBusy} disabled={!!pending}
     thinking={pending === 'coach' && coachMode === 'question'}
     error={errorAction === 'coach' && coachMode === 'question' ? error : null}
-    onAsk={(value, voice) => coach('question', value, voice)} />
+    onAsk={(value, voice, sink) => coach('question', value, voice, sink)} />
 
   return <div ref={workspaceRef} data-active={session && !editing ? true : undefined} className="learning-workspace space-y-6 text-[var(--cd-ink)]">
     {(!session || editing) && setup}
@@ -311,7 +315,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
           <header><p className="text-base font-semibold text-[var(--cd-brand)]">{copy.step} {session.activeStep + 1}</p><h3 className="mt-2 break-words text-2xl font-semibold leading-snug sm:text-[28px]">{currentStep ? stepTitle(currentStep.title) : ''}</h3><div className="mt-3 text-[var(--cd-muted)]"><Markdown>{currentStep?.objective || ''}</Markdown></div></header>
           {errorAction !== 'coach' && error}
           {!lesson ? <div className="space-y-4"><p className="text-base leading-7">{copy.emptyLesson}</p><Button type="button" disabled={(!!pending || voiceBusy)} onClick={() => void createLesson()} className={`${actionClass} gap-2`}>{pending && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden="true" />}{pending ? copy.loadingLesson : copy.start}</Button></div> : <>
-            <LearningAudio key={`${storageKey}:${session.activeStep}`} text={lesson.narration} summary={lesson.audioSummary} language={language} copy={copy} onUsage={refreshUsage} />
+            <LearningAudio cache={lessonAudio} key={`${storageKey}:${session.activeStep}`} text={lesson.narration} summary={lesson.audioSummary} language={language} copy={copy} onUsage={refreshUsage} />
             <div className="cd-lesson-text"><Markdown>{lessonText || lesson.content}</Markdown></div>
             {documentId && <div className="space-y-2 rounded-xl border border-[var(--cd-line)] bg-[var(--cd-paper)] p-4">
               {lesson.source ? <><p className="text-base font-semibold">{copy.sourceQuote}{lesson.source.page ? ` · p. ${lesson.source.page}` : ''}</p><blockquote className="text-base leading-7">« {lesson.source.quote} »</blockquote></> : <p className="text-base leading-7 text-[var(--cd-muted)]">{copy.sourceMissing}</p>}

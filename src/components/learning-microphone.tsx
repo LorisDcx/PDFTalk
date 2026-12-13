@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { Loader2, Mic, Square, X } from 'lucide-react'
 import { encodeVoiceWav, maxVoiceSeconds, trimVoiceSilence } from '@/lib/learning-voice'
 import { prepareLocalSpeech, startLocalSpeech } from '@/lib/learning-local-voice'
@@ -25,9 +25,13 @@ type MicrophoneProps = {
   onPhase?: (phase: MicPhase) => void
   onLevel?: (level: number) => void
   voice?: boolean
+  controls?: Ref<{ start: () => void }>
+  onStart?: () => void
+  onCancel?: () => void
+  handsFree?: boolean
 }
 
-export function LearningMicrophone({ language, copy, disabled, onText, onBusy, voice = false, onPhase, onLevel }: MicrophoneProps) {
+export function LearningMicrophone({ language, copy, disabled, onText, onBusy, voice = false, onPhase, onLevel, controls, onStart, onCancel, handsFree }: MicrophoneProps) {
   const [state, setState] = useState<MicPhase>('idle')
   useEffect(() => { onPhase?.(state) }, [state, onPhase])
   const [seconds, setSeconds] = useState(0)
@@ -58,7 +62,7 @@ export function LearningMicrophone({ language, copy, disabled, onText, onBusy, v
     const localText = cancel ? null : value.local?.finish()
     stopTracks(value)
     onLevel?.(0)
-    if (cancel) { busy.current = false; setState('idle'); onBusy(false); return }
+    if (cancel) { onCancel?.(); busy.current = false; setState('idle'); onBusy(false); return }
     setState('transcribing')
     const samples = new Float32Array(value.samples)
     let offset = 0
@@ -67,24 +71,27 @@ export function LearningMicrophone({ language, copy, disabled, onText, onBusy, v
     const energy = trimmed.reduce((total, sample) => total + sample * sample, 0) / Math.max(1, trimmed.length)
     const abort = new AbortController()
     controller.current = abort
+    let sent = false
     try {
       if (trimmed.length < value.context.sampleRate / 4 || energy < 0.000009) { setError(copy.micEmpty); return }
       const transcript = await localText
       if (!alive.current || abort.signal.aborted) return
-      if (transcript && transcript.length <= 3000) { onText(transcript); return }
+      if (transcript && transcript.length <= 3000) { sent = true; onText(transcript); return }
       const response = await fetch('/api/learn/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: encodeVoiceWav(trimmed, value.context.sampleRate), signal: abort.signal })
       const result = await response.json()
       if (!alive.current) return
       if (!response.ok) { setError(learningError(result.code, copy)); return }
+      sent = true
       onText(result.text)
     } catch { if (alive.current) setError(copy.micError) }
-    finally { busy.current = false; if (alive.current) { setState('idle'); onBusy(false) } }
+    finally { busy.current = false; if (alive.current) { setState('idle'); onBusy(false); if (!sent) onCancel?.() } }
   }
 
   const start = async () => {
     if (busy.current || disabled) return
-    if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') { setError(copy.micUnsupported); return }
-    window.dispatchEvent(new Event('cramdesk-stop-reading'))
+    if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') { setError(copy.micUnsupported); onCancel?.(); return }
+    onStart?.()
+    window.dispatchEvent(new CustomEvent('cramdesk-stop-reading', { detail: voice ? 'tutor' : null }))
     busy.current = true
     onBusy(true)
     setState('permission'); setError(null); setSeconds(0)
@@ -121,8 +128,8 @@ export function LearningMicrophone({ language, copy, disabled, onText, onBusy, v
           voicedSamples += chunk.length
           quietSamples = 0
         } else quietSamples += chunk.length
-        // End a single spoken turn after a pause. Never reopen the microphone automatically.
-        if (voicedSamples >= value.context.sampleRate * 0.35 && quietSamples >= value.context.sampleRate * 1.7) void finish()
+        // Send one turn. A new recording requires a tap or an active hands-free call.
+        if (voicedSamples >= value.context.sampleRate * 0.35 && quietSamples >= value.context.sampleRate * (handsFree ? 1.05 : 1.5)) void finish()
       }
       source.connect(node); node.connect(context.destination)
       setState('recording')
@@ -130,15 +137,17 @@ export function LearningMicrophone({ language, copy, disabled, onText, onBusy, v
       timer.current = setInterval(() => {
         const elapsed = Math.min(maxVoiceSeconds, Math.floor((Date.now() - started) / 1000))
         setSeconds(elapsed)
-        if (elapsed >= maxVoiceSeconds) void finish()
+        if (handsFree && elapsed >= 12 && voicedSamples < value.context.sampleRate * 0.35) void finish(true)
+        else if (elapsed >= maxVoiceSeconds) void finish()
       }, 250)
     } catch (reason) {
       stream?.getTracks().forEach(track => track.stop())
       if (context && context.state !== 'closed') void context.close()
       busy.current = false
-      if (alive.current) { setState('idle'); onBusy(false); setError(reason instanceof DOMException && ['NotAllowedError', 'PermissionDeniedError'].includes(reason.name) ? copy.micDenied : copy.micError) }
+      if (alive.current) { onCancel?.(); setState('idle'); onBusy(false); setError(reason instanceof DOMException && ['NotAllowedError', 'PermissionDeniedError'].includes(reason.name) ? copy.micDenied : copy.micError) }
     }
   }
+  useImperativeHandle(controls, () => ({ start: () => void start() }))
   const recording = state === 'recording'
   const label = recording ? (voice ? copy.send : copy.micStop)
     : state === 'permission' ? copy.micPermission : state === 'transcribing' ? copy.micLoading : voice ? copy.speak : copy.micStart

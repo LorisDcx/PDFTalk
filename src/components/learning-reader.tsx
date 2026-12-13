@@ -6,7 +6,7 @@ import { spokenText, speechLocale, tutorVoice } from '@/lib/learning-voice'
 import type { LearningCopy } from '@/lib/learning-copy'
 
 // Only one browser reader or generated audio player may speak at a time.
-export function useLearningSpeech(language: string, captions = false) {
+export function useLearningSpeech(language: string, captions = false, onFailure?: () => void) {
   const [reading, setReading] = useState(false)
   const [error, setError] = useState(false)
   const [caption, setCaption] = useState('')
@@ -32,6 +32,7 @@ export function useLearningSpeech(language: string, captions = false) {
   const stop = useCallback(() => {
     cancel()
     setReading(false)
+    setError(false)
     setCaption('')
   }, [cancel])
   useEffect(() => {
@@ -39,8 +40,8 @@ export function useLearningSpeech(language: string, captions = false) {
     return () => { window.removeEventListener('cramdesk-stop-reading', stop); cancel() }
   }, [cancel, stop])
 
-  function speak(text: string, audio?: string) {
-    window.dispatchEvent(new Event('cramdesk-stop-reading'))
+  function speak(text: string, audio?: string, onEnded?: () => void) {
+    window.dispatchEvent(new CustomEvent('cramdesk-stop-reading', { detail: captions ? 'tutor' : null }))
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (audio) {
       const sound = new Audio()
@@ -54,10 +55,10 @@ export function useLearningSpeech(language: string, captions = false) {
         const boundary = text.slice(end).search(/\s/u)
         setCaption(text.slice(0, end + (boundary < 0 || boundary > 16 ? 0 : boundary)))
       }
-      sound.onended = () => { if (player.current === sound) stop() }
-      sound.onerror = () => { if (player.current === sound) speak(text) }
+      sound.onended = () => { if (player.current === sound) { stop(); onEnded?.() } }
+      sound.onerror = () => { if (player.current === sound) speak(text, undefined, onEnded) }
       sound.src = 'data:audio/wav;base64,' + audio
-      void sound.play().catch(() => { if (player.current === sound) speak(text) })
+      void sound.play().catch(() => { if (player.current === sound) speak(text, undefined, onEnded) })
       return
     }
     const script = spokenText(text)
@@ -65,6 +66,7 @@ export function useLearningSpeech(language: string, captions = false) {
       .flatMap(sentence => sentence.match(/[\s\S]{1,210}(?:\s|$)|[\s\S]{1,210}/gu) || [])
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance || !chunks.length) {
       setError(true)
+      onFailure?.()
       return
     }
     setError(false)
@@ -72,7 +74,7 @@ export function useLearningSpeech(language: string, captions = false) {
     const voice = tutorVoice(window.speechSynthesis.getVoices?.() || [], language)
     const next = (index: number) => {
       clearTicker()
-      if (index >= chunks.length) { stop(); return }
+      if (index >= chunks.length) { stop(); onEnded?.(); return }
       const chunk = chunks[index]
       const utterance = new SpeechSynthesisUtterance(chunk)
       current.current = utterance
@@ -113,9 +115,10 @@ export function useLearningSpeech(language: string, captions = false) {
         if (current.current !== utterance) return
         stop()
         if (!['canceled', 'interrupted'].includes(event.error)) setError(true)
+        onFailure?.()
       }
       try { window.speechSynthesis.speak(utterance) }
-      catch { stop(); setError(true) }
+      catch { stop(); setError(true); onFailure?.() }
     }
     next(0)
   }
@@ -125,8 +128,9 @@ export function useLearningSpeech(language: string, captions = false) {
 export function LearningReader({ text, language, copy }: { text: string; language: string; copy: LearningCopy }) {
   const { reading, error, speak, stop } = useLearningSpeech(language)
   const label = reading ? copy.stop : copy.browserRead
+  const hint = reading ? label : language === 'fr' ? 'Lecture sur l’appareil · Gratuite' : 'Read aloud on this device · Free'
   return <div className="cd-reader">
-    <button type="button" className="cd-icon-button" aria-label={label} title={label} aria-pressed={reading}
+    <button type="button" className="cd-icon-button" aria-label={label} title={hint} aria-pressed={reading}
       onClick={() => reading ? stop() : speak(text)}>
       {reading ? <Square className="size-4" fill="currentColor" /> : <Volume2 className="size-5" />}
     </button>

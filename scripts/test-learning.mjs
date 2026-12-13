@@ -10,6 +10,7 @@ import * as formatting from '../src/lib/chat-answer-format.ts'
 import * as retrieval from '../src/lib/document-retrieval.ts'
 import { getDocumentContextWithStatus } from '../src/lib/document-context.ts'
 import { learningCopy, learningError } from '../src/lib/learning-copy.ts'
+import * as stream from '../src/lib/tutor-stream.ts'
 import * as voice from '../src/lib/learning-voice.ts'
 import * as costs from '../src/lib/learning-cost.ts'
 import * as quality from '../src/lib/course-question-quality.ts'
@@ -78,9 +79,10 @@ const modules = {
   '@/lib/learning-cost': costs,
   '@/lib/course-question-quality': quality,
   '@/lib/chat-tutor': tutor,
-  '@/lib/learning-speech': { speechModel: 'gpt-realtime-2.1-mini', speakLesson: async () => { speechCalls++; return speechEmpty ? new Uint8Array() : new Uint8Array([1, 2, 3]) } },
-  '@/lib/learning-coaching': { reserveTutorVoice: async () => ({ code: voiceCode }), reserveDictation: async () => ({ code: coachingCode }), reserveIncludedCoaching: async () => ({ code: coachingCode, limit: 20, remaining: coachingCode ? 0 : 19, resetAt: '2026-10-03T00:00:00.000Z' }) },
+  '@/lib/learning-speech': { speechModel: 'gpt-realtime-2.1-mini', speakLesson: async (_text, _voice, _language, _signal, _tutor, send) => { speechCalls++; send?.("AQI="); return speechEmpty ? new Uint8Array() : new Uint8Array([1, 2, 3]) } },
+  '@/lib/learning-coaching': { reserveTutorVoice: async () => ({ code: voiceCode, remaining: 9, limit: 10 }), reserveDictation: async () => ({ code: coachingCode }), reserveIncludedCoaching: async () => ({ code: coachingCode, limit: 20, remaining: coachingCode ? 0 : 19, resetAt: '2026-10-03T00:00:00.000Z' }) },
   '@/lib/learning-voice': voice,
+  '@/lib/tutor-stream': stream,
   '@/lib/learning-access': {
     checkLearningAccess: async pages => { assert.ok(Object.values(costs.learningCost).includes(pages)); return denied ? { response: Response.json({ code: denied }, { status: 403 }) } : { ...access, pages } },
     chargeLearningGeneration: async () => { charges++; return chargeFailure ? Response.json({ code: chargeFailure }, { status: chargeFailure === 'quota_exceeded' ? 403 : 503 }) : null },
@@ -243,6 +245,26 @@ const spokenReply = await (await POST(request(spokenTurn))).json()
 assert.equal(spokenReply.audio, 'AQID')
 assert.equal(spokenReply.pagesUsed, 0)
 assert.doesNotMatch(completion.messages[1].content, /audioSummary|narration|sourceQuote/)
+const streamRequest = request(spokenTurn)
+streamRequest.headers.set('accept', stream.tutorStreamType)
+const streamed = await POST(streamRequest)
+assert.ok(streamed.headers.get('content-type').includes(stream.tutorStreamType))
+const chunks = []
+const response = await stream.readTutorReply(streamed, { signal: streamRequest.signal, push: chunk => chunks.push(chunk) })
+assert.deepEqual(chunks, ['AQI='])
+assert.equal(response.voiceRemaining, 9)
+assert.equal(response.voiceLimit, 10)
+assert.equal(response.answer, modelResult.answer)
+assert.equal(response.pagesUsed, 0)
+const broken = stream.streamTutorReply({ answer: 'Électrons', mastered: false }, streamRequest.signal, async () => { throw Error('offline') })
+const preserved = await stream.readTutorReply(broken, { signal: streamRequest.signal, push: () => assert.fail() })
+assert.equal(preserved.answer, 'Électrons')
+assert.equal(preserved.fallback, 'unavailable')
+let aborted = false
+const cancel = stream.streamTutorReply({ answer: 'Stop', mastered: false }, streamRequest.signal, async signal =>
+  new Promise(resolve => signal.addEventListener('abort', () => { aborted = true; resolve() })))
+await cancel.body.cancel()
+assert.equal(aborted, true)
 const beforeFallback = speechCalls
 voiceCode = 'voice_daily_limit'
 assert.equal((await (await POST(request(spokenTurn))).json()).fallback, 'limit')
