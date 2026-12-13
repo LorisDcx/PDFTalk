@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
+import { workspaceReturnPath } from '@/lib/workspace-navigation'
 import { authFetch, withAuthTimeout } from '@/lib/supabase/auth-request'
 
 export async function proxy(req: NextRequest) {
@@ -48,7 +49,7 @@ export async function proxy(req: NextRequest) {
 
   if (isProtectedPath && !user) {
     const redirectUrl = new URL('/login', req.url)
-    redirectUrl.searchParams.set('redirect', req.nextUrl.pathname)
+    redirectUrl.searchParams.set('redirect', workspaceReturnPath(req.nextUrl.pathname, req.nextUrl.searchParams))
     return redirectWithCookies(redirectUrl, res)
   }
 

@@ -1,5 +1,22 @@
 import assert from 'node:assert/strict'
+import { workspaceReturnPath, coursesHref, createCourseHref } from '../src/lib/workspace-navigation.ts'
 import { AuthTimeoutError, authFetch, getAuthErrorMessage, withAuthTimeout } from '../src/lib/supabase/auth-request.ts'
+
+const returnPath = path => {
+  const url = new URL(path, 'https://test.invalid')
+  return workspaceReturnPath(url.pathname, url.searchParams)
+}
+const pdf = '22222222-2222-4222-8222-222222222222'
+const course = '77777777-7777-4777-8777-777777777777'
+assert.equal(returnPath(coursesHref), coursesHref)
+assert.equal(returnPath('/apprendre?library=1'), coursesHref)
+assert.equal(returnPath(createCourseHref), createCourseHref)
+assert.equal(returnPath('/apprendre?resume=original'), '/apprendre?resume=original')
+assert.equal(returnPath(`/apprendre?resume=${course}&document=${pdf}&_rsc=sample`), `/apprendre?resume=${course}&document=${pdf}`)
+assert.equal(returnPath('/apprendre?new=1&resume=original&document=bad'), createCourseHref)
+assert.equal(returnPath('/apprendre?resume=bad&redirect=other'), '/apprendre')
+assert.equal(returnPath('/documents?tab=unknown'), '/documents')
+assert.equal(returnPath('/dashboard?new=1'), '/dashboard')
 
 assert.equal(await withAuthTimeout(Promise.resolve('session'), 50), 'session')
 await assert.rejects(withAuthTimeout(new Promise(() => {}), 5), AuthTimeoutError)
