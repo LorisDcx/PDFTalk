@@ -21,7 +21,7 @@ import {
   RotateCcw,
   Sparkles,
   TrendingUp,
-  AlertCircle,
+  BookOpen,
   ChevronRight,
   BarChart3
 } from 'lucide-react'
@@ -33,8 +33,9 @@ import { getPlanLimits } from '@/lib/plans'
 import { quizFlowCopy, studyFlowCopy } from '@/lib/study-flow-locales'
 import type { StudyPdfLocale } from '@/lib/study-pdf-locales'
 import { adaptiveStudyCopy } from '@/lib/adaptive-study-locales'
-import { buildAdaptiveQuiz } from '@/lib/study-quiz'
-import { isCourseQuestion } from '@/lib/course-question-quality'
+import { buildAdaptiveQuiz, usableQuizCards } from '@/lib/study-quiz'
+import { answerKey } from '@/lib/study-generation'
+import { quizDraftKey, resumeQuiz } from '@/lib/quiz-resume'
 import { scheduleReview } from '@/lib/study-scheduler'
 import { readStudyProgress, writeStudyProgress } from '@/lib/study-progress-storage'
 
@@ -101,11 +102,15 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
   const common = studyFlowCopy[language as StudyPdfLocale] || studyFlowCopy.en
   const adaptive = adaptiveStudyCopy[language as StudyPdfLocale] || adaptiveStudyCopy.en
 
-  const flashcards = storedCards.filter(card => isCourseQuestion(card.question))
+  const flashcards = usableQuizCards(storedCards)
+  const draftKey = user && quizDraftKey(user.id, documentId, language)
+  const [restored, setRestored] = useState(false)
+  const [saveError, setSaveError] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
   const confirmAnswer = ({ fr: 'Valider ma réponse', en: 'Check my answer', es: 'Comprobar mi respuesta', de: 'Antwort prüfen', it: 'Verifica la risposta', pt: 'Verificar resposta', zh: '检查答案', ja: '回答を確認', ar: 'تحقق من إجابتي' } as const)[language]
   const maxQuestions = getPlanLimits(profile?.current_plan ?? null).maxQuizQuestions
   const selectedQuestionCount = Math.min(Math.max(questionCount, 5), maxQuestions)
-  const distinctAnswers = Array.from(new Map(flashcards.map(card => card.answer.trim()).filter(Boolean).map(answer => [answer.toLocaleLowerCase(), answer])).values())
+  const distinctAnswers = Array.from(new Map(flashcards.map(card => card.answer.trim()).filter(Boolean).map(answer => [answerKey(answer), answer])).values())
   const canQuizFromFlashcards = flashcards.length >= 4 && distinctAnswers.length >= 4
 
   useEffect(() => {
@@ -133,10 +138,46 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
     return () => { active = false }
   }, [documentId])
 
+  useEffect(() => {
+    if (!draftKey || restored || cardState !== 'ready') return
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      try {
+        const saved = resumeQuiz(localStorage.getItem(draftKey), new Set(storedCards.map(card => card.id)))
+        if (saved) {
+          setQuestions(saved.questions)
+          setCurrentIndex(saved.currentIndex)
+          setSelectedAnswer(saved.selectedAnswer)
+          setIsAnswered(saved.isAnswered)
+          setWrongQuestions(saved.wrongQuestions)
+          setScore(saved.score)
+          setElapsed(saved.elapsed)
+        }
+      } catch { setSaveError(true) }
+      setRestored(true)
+    })
+    return () => { active = false }
+  }, [cardState, draftKey, restored, storedCards])
+
+  useEffect(() => {
+    // Opening the document alone must not make an older quiz the latest activity.
+    if (!draftKey || !restored || !questions.length || !startTime) return
+    try {
+      if (isComplete) localStorage.removeItem(draftKey)
+      else localStorage.setItem(draftKey, JSON.stringify({
+        questions, currentIndex, selectedAnswer, isAnswered, wrongQuestions, updated: Date.now(),
+        elapsed: elapsed + (isQuizActive ? Math.max(0, Date.now() - startTime) : 0),
+      }))
+    } catch { queueMicrotask(() => setSaveError(true)) }
+  }, [draftKey, restored, questions, currentIndex, selectedAnswer, isAnswered, wrongQuestions, isComplete, isQuizActive, elapsed, startTime])
+
   const generateQuizFromFlashcards = () => {
     if (!canQuizFromFlashcards) return
     const progress = user ? readStudyProgress(user.id, flashcards.map(card => card.id)) : {}
-    setQuestions(buildAdaptiveQuiz(flashcards, progress, selectedQuestionCount))
+    const set = buildAdaptiveQuiz(flashcards, progress, selectedQuestionCount)
+    if (!set.length) { setGenerationError(t('quizNeedsDistinctCards')); return }
+    setQuestions(set)
     startQuiz()
   }
 
@@ -156,12 +197,16 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
         }),
       })
 
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
 
       if (!response.ok) {
         // Handle quota errors
         if (response.status === 403 && ['insufficient_pages', 'monthly_limit_reached', 'daily_limit_reached', 'quota_exceeded'].includes(data.code)) {
           setGenerationError(t('insufficientPages'))
+          return
+        }
+        if (data.code === 'source_unavailable') {
+          setGenerationError(fr ? 'Actualise la fiche pour retrouver le texte du PDF. Aucune page débitée.' : 'Refresh your notes to restore the PDF text. No pages charged.')
           return
         }
         throw new Error(data.code === 'generation_incomplete' ? adaptive.generationIncomplete : data.code === 'subscription_expired' ? t('accessExpired') :
@@ -175,7 +220,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
       startQuiz()
     } catch (error) {
       console.error('Quiz generation error:', error)
-      setGenerationError(error instanceof Error ? error.message : t('unexpectedError'))
+      setGenerationError(error instanceof TypeError ? (fr ? 'Connexion interrompue. Vérifie ton réseau puis réessaie.' : 'Connection interrupted. Check your network and try again.') : error instanceof Error ? error.message : t('unexpectedError'))
     } finally {
       setIsGenerating(false)
     }
@@ -188,6 +233,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
     setScore({ correct: 0, wrong: 0 })
     setWrongQuestions([])
     setIsComplete(false)
+    setElapsed(0)
     setIsQuizActive(true)
     setStartTime(Date.now())
     setIsDialogOpen(false)
@@ -233,7 +279,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
   }
 
   const completeQuiz = () => {
-    const timeSpent = Math.round((Date.now() - startTime) / 1000)
+    const timeSpent = Math.round((elapsed + Date.now() - startTime) / 1000)
     
     const newSession: QuizSession = {
       id: `session-${Date.now()}`,
@@ -265,12 +311,13 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
   const progress = questions.length > 0 ? ((currentIndex + (isAnswered ? 1 : 0)) / questions.length) * 100 : 0
 
   useEffect(() => {
-    if (!isAnswered) return
+    if (!isAnswered || !isQuizActive) return
     const frame = requestAnimationFrame(() => nextButtonRef.current?.focus())
     return () => cancelAnimationFrame(frame)
-  }, [isAnswered])
+  }, [isAnswered, isQuizActive])
 
-  const paused = questions.length > 0 && !isComplete
+  const paused = questions.length > 0 && !isComplete &&
+    questions.every(q => !q.cardId || flashcards.some(card => card.id === q.cardId))
   const cost = Math.ceil(selectedQuestionCount / 5)
   const count = canQuizFromFlashcards ? Math.min(flashcards.length, selectedQuestionCount) : selectedQuestionCount
 
@@ -278,6 +325,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
     <>
       <section className="cd-quiz-box" aria-labelledby="document-quiz-title">
         <h2 className="cd-heading" id="document-quiz-title">{fr ? 'Quiz express' : 'Quick quiz'}</h2>
+        {saveError && <p role="alert" className="cd-alert">{adaptive.saveFailed}</p>}
         {cardState === 'loading' ? <p className="mt-4" role="status">{t('processing')}</p> :
           cardState === 'error' ? <div role="alert" className="mt-4">
             <p>{common.loadFailed}</p><button className="cd-link" onClick={onViewCards}>{fr ? 'Vérifier mes cartes' : 'Check my cards'}</button>
@@ -288,7 +336,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
               (fr ? `${count} questions sur ce PDF · ${cost} page${cost > 1 ? 's' : ''} de quota` : `${count} questions from this PDF · ${cost} quota page${cost > 1 ? 's' : ''}`)}
           </p>
           <button type="button" className="cd-action w-full" disabled={isGenerating}
-            onClick={paused ? () => setIsQuizActive(true) : canQuizFromFlashcards ? generateQuizFromFlashcards : generateQuizFromAI}>
+            onClick={paused ? () => { setStartTime(Date.now()); setIsQuizActive(true) } : canQuizFromFlashcards ? generateQuizFromFlashcards : generateQuizFromAI}>
             {isGenerating ? t('generating') : paused ? (fr ? 'Reprendre le quiz' : 'Resume quiz') :
               canQuizFromFlashcards ? (fr ? 'Commencer le quiz' : 'Start quiz') : (fr ? 'Créer le quiz' : 'Create quiz')}
             <ChevronRight />
@@ -341,7 +389,7 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
                     onChange={(e) => setQuestionCount(parseInt(e.target.value))}
                     className="min-h-11 min-w-0 flex-1 accent-[var(--cd-brand)]"
                   />
-                  <span className="text-2xl font-bold text-primary w-12">{selectedQuestionCount}</span>
+                  <span className="w-12 text-center text-xl font-bold tabular-nums text-[var(--cd-ink)]">{selectedQuestionCount}</span>
                 </div>
               </div>
               <div className="flex gap-2 flex-wrap">
@@ -355,8 +403,8 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
                     className={cn(
                       "min-h-11 px-4 py-2 rounded-xl text-sm font-medium transition-colors",
                       selectedQuestionCount === num
-                        ? "bg-primary text-primary-foreground" 
-                        : "bg-muted hover:bg-muted/80"
+                        ? "bg-[var(--cd-brand)] text-white"
+                        : "border border-[var(--cd-line)] bg-white hover:bg-[var(--cd-paper)]"
                     )}
                   >
                     {num} {t('questions')}
@@ -407,7 +455,12 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
         </div>
       </section>
 
-      <Dialog open={isQuizActive} onOpenChange={(open) => !open && setIsQuizActive(false)}>
+      <Dialog open={isQuizActive} onOpenChange={open => {
+        if (!open) {
+          if (!isComplete) setElapsed(elapsed + Math.max(0, Date.now() - startTime))
+          setIsQuizActive(false)
+        }
+      }}>
         <DialogContent closeLabel={fr ? 'Fermer' : 'Close'} lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="max-h-[90dvh] w-[calc(100%-24px)] overflow-y-auto rounded-2xl sm:rounded-2xl p-0 sm:max-w-2xl">
           <DialogTitle className="sr-only">{t('quizMode')}</DialogTitle>
           <DialogDescription className="sr-only">{t('quizModeDesc')}</DialogDescription>
@@ -459,24 +512,24 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
                         aria-pressed={isSelected}
                         className={cn(
                           "min-h-12 w-full rounded-xl border border-[var(--cd-line)] p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)]",
-                          !showResult && !isSelected && "hover:border-primary/50 hover:bg-primary/5",
-                          !showResult && isSelected && "border-primary bg-primary/10",
+                          !showResult && !isSelected && "hover:border-[var(--cd-brand)] hover:bg-[var(--cd-paper)]",
+                          !showResult && isSelected && "border-[var(--cd-brand)] bg-[var(--cd-wash)]",
                           showResult && isCorrect && "border-emerald-500 bg-emerald-50 dark:bg-emerald-950",
                           showResult && isSelected && !isCorrect && "border-red-500 bg-red-50 dark:bg-red-950",
                           showResult && !isSelected && !isCorrect && "text-[var(--cd-muted)]"
                         )}
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="flex items-center gap-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="flex min-w-0 items-center gap-3">
                             <span className={cn(
                               "w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-sm font-medium",
-                              showResult && isCorrect ? "bg-emerald-500 text-white" :
-                              showResult && isSelected && !isCorrect ? "bg-red-500 text-white" :
+                              showResult && isCorrect ? "bg-emerald-700 text-white" :
+                              showResult && isSelected && !isCorrect ? "bg-red-700 text-white" :
                               "bg-muted"
                             )}>
                               {String.fromCharCode(65 + i)}
                             </span>
-                            <span className="min-w-0 break-words text-base leading-6">{option}</span>
+                            <span className="min-w-0 break-words text-base leading-6 [overflow-wrap:anywhere]">{option}</span>
                           </span>
                           {showResult && isCorrect && <CheckCircle className="h-5 w-5 text-emerald-500" />}
                           {showResult && isSelected && !isCorrect && <XCircle className="h-5 w-5 text-red-500" />}
@@ -491,8 +544,8 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
 
                   {isAnswered && currentQuestion?.sourceRef && (() => {
                     const page = Number(currentQuestion.sourceRef.match(/^Page\s+(\d+)/i)?.[1])
-                    return page ? <a href={`/documents/${documentId}?page=${page}`} target="_blank" rel="noopener noreferrer" className="mt-2 flex min-h-11 items-center gap-1 text-left text-sm text-[var(--cd-brand)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)]"><AlertCircle className="size-4 shrink-0" />{common.source} : {currentQuestion.sourceRef}</a>
-                      : <p className="mt-2 flex items-center gap-1 text-sm text-muted-foreground"><AlertCircle className="size-4 shrink-0" />{common.source} : {currentQuestion.sourceRef}</p>
+                    return page ? <a href={`/documents/${documentId}?page=${page}`} target="_blank" rel="noopener noreferrer" className="mt-2 flex min-h-11 items-start gap-2 rounded-xl border border-[var(--cd-line)] bg-white p-3 text-start text-sm leading-6 text-[var(--cd-ink)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cd-brand)]"><BookOpen className="mt-1 size-4 shrink-0 text-[var(--cd-brand-hover)]" />{currentQuestion.sourceRef}</a>
+                      : <p className="mt-2 flex items-center gap-1 text-sm text-muted-foreground"><BookOpen className="mt-1 size-4 shrink-0 text-[var(--cd-brand-hover)]" />{currentQuestion.sourceRef}</p>
                   })()}
                 {isAnswered && (
                   <Button 
@@ -564,18 +617,18 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
         <DialogContent closeLabel={fr ? 'Fermer' : 'Close'} lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <TrendingUp className="h-5 w-5 text-primary" />
+              <TrendingUp className="h-5 w-5 text-[var(--cd-brand-hover)]" />
               {t('score')}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="p-4 rounded-xl bg-muted/50 text-center">
-                <p className="text-3xl font-bold text-primary">{sessions.length}</p>
+                <p className="text-3xl font-bold text-[var(--cd-brand-hover)]">{sessions.length}</p>
                 <p className="text-sm text-muted-foreground">{flow.sessions}</p>
               </div>
               <div className="p-4 rounded-xl bg-muted/50 text-center">
-                <p className="text-3xl font-bold text-primary">{getAverageScore()}%</p>
+                <p className="text-3xl font-bold text-[var(--cd-brand-hover)]">{getAverageScore()}%</p>
                 <p className="text-sm text-muted-foreground">{flow.average}</p>
               </div>
             </div>

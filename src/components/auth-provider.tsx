@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { signupEvent } from '@/lib/signup-attribution'
 import { withAuthTimeout } from '@/lib/supabase/auth-request'
 import type { User as SupabaseUser, Session } from '@supabase/supabase-js'
 import type { User } from '@/types/database'
@@ -71,6 +72,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => { mounted = false }
   }, [supabase, user?.id])
+
+  // A confirmed session can arrive in a different tab, well after signUp.
+  // The primary key prevents duplicate events across tabs and devices.
+  useEffect(() => {
+    if (!user || profile?.id !== user.id) return
+    const event = signupEvent(user.id, user.user_metadata)
+    if (!event) return
+    const marker = `cramdesk-signup-v2:${user.id}`
+    try { if (localStorage.getItem(marker)) return } catch {}
+    void Promise.resolve(supabase.from('analytics_events').insert(event)).then(({ error }) => {
+      if (error && error.code !== '23505') { console.warn('Signup tracking unavailable', error.code); return }
+      try { localStorage.setItem(marker, '1') } catch {}
+    }).catch(() => console.warn('Signup tracking unavailable'))
+  }, [profile?.id, user, supabase])
 
   const signOut = async () => {
     await supabase.auth.signOut()

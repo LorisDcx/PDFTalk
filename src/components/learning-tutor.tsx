@@ -91,11 +91,12 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
   // Only an active, unmuted call can reopen the mic after a reply.
   useEffect(() => {
     if (!continuous || muted || state !== 'idle' || disabled) return
+    // Start the first turn promptly, keep a short echo guard after playback.
     const timer = setTimeout(() => {
       if (!document.hidden) mic.current?.start()
-    }, 350)
+    }, spoken ? 350 : 0)
     return () => clearTimeout(timer)
-  }, [continuous, muted, state, disabled])
+  }, [continuous, muted, state, disabled, spoken])
 
   useEffect(() => {
     const hide = () => { if (document.hidden) hangUp() }
@@ -133,6 +134,7 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
     setSpoken(text)
     setNotice('')
     playback.reset()
+    lastAudio.current = undefined
     const caller = new AbortController()
     turn.current = caller
     const reply = await onAsk(text, voice, {

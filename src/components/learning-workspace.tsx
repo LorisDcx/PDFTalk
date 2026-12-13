@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { learningControls } from '@/lib/learning-controls'
+import { frenchMathCourse, curriculumSource, teachingAnchor } from '@/lib/lesson-focus'
 import { learningCost } from '@/lib/learning-cost'
 import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, Download, Loader2, MessageCircle, Plus } from 'lucide-react'
 import { Markdown } from './learning-markdown'
@@ -20,6 +21,13 @@ import { isCourseQuestion } from '@/lib/course-question-quality'
 import { courseKey, listCourses } from '@/lib/learning-history'
 import { learningPlanSchema, learningLessonSchema, learningFeedbackSchema, type LearningProfile, type LearningRequest, type LearningSession } from '@/lib/learning'
 
+const formats = {
+  fr: ['Comprendre', 'Réviser', 'S’entraîner'], en: ['Understand', 'Review', 'Practice'],
+  de: ['Verstehen', 'Wiederholen', 'Üben'], es: ['Comprender', 'Repasar', 'Practicar'],
+  it: ['Capire', 'Ripassare', 'Esercitarsi'], pt: ['Entender', 'Revisar', 'Praticar'],
+  zh: ['理解', '复习', '练习'], ja: ['理解', '復習', '演習'], ar: ['الفهم', 'المراجعة', 'التدريب'],
+}
+const purposes = ['understand', 'review', 'practice'] as const
 const fieldClass = 'mt-2 block min-h-11 w-full rounded-[var(--cd-radius-control)] border border-[var(--cd-line)] bg-white px-3 py-3 text-base font-normal leading-7 text-[var(--cd-ink)]'
 const actionClass = 'min-h-11 h-auto whitespace-normal bg-[var(--cd-brand)] px-5 py-3 text-base text-white hover:bg-[var(--cd-brand-hover)]'
 
@@ -34,7 +42,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   const sourceKey = courseKey(userId, documentId, language)
   const [storageKey, setStorageKey] = useState('')
   const [session, setSession] = useState<LearningSession | null>(null)
-  const initialProfile: LearningProfile = { topic: '', goal: '', knowledge: '', level: 'beginner', ...(documentId ? { scope: 'document' as const } : {}) }
+  const initialProfile: LearningProfile = { topic: '', goal: '', knowledge: '', level: 'beginner', purpose: 'understand', ...(documentId ? { scope: 'document' as const } : {}) }
   const [profile, setProfile] = useState(initialProfile)
   const wholePdf = !!documentId && profile.scope === 'document'
   const canCreate = wholePdf || (!!profile.topic.trim() && (!!documentId || !!profile.goal.trim()))
@@ -47,6 +55,8 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   const [programOpen, setProgramOpen] = useState(false)
   const programId = useId()
   const fr = language === 'fr'
+  const courseList = useId()
+  const activity = purposes.indexOf(profile.purpose || 'understand')
   const [compact, setCompact] = useState(false)
   const [tutorOpen, setTutorOpen] = useState(false)
   const workspaceRef = useRef<HTMLDivElement>(null)
@@ -84,11 +94,11 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   }, [userId, documentId, language, selectedKey, copy.practiceFallback])
 
   useEffect(() => {
-    if (!ready || !session || !storageKey) return
+    if (!ready || !session || !storageKey || editing) return
     let failed = false
     try { localStorage.setItem(storageKey, JSON.stringify({ ...session, updated: Date.now() })) } catch { failed = true }
     queueMicrotask(() => setSaveFailed(failed))
-  }, [ready, session, storageKey])
+  }, [ready, session, storageKey, editing])
 
   useEffect(() => {
     const root = workspaceRef.current
@@ -192,7 +202,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
       `# ${session.plan.title}`, session.plan.introduction,
       session.profile.scope === 'document' ? [controls.whole, documentName].filter(Boolean).join(' · ') : `${copy.topic}: ${session.profile.topic}`,
       ...(session.profile.goal ? [`${copy.goal}: ${session.profile.goal}`] : []),
-      `${copy.level}: ${copy[session.profile.level]}`,
+      [session.profile.curriculum, formats[language][purposes.indexOf(session.profile.purpose || 'understand')], copy[session.profile.level]].filter(Boolean).join(' · '),
       ...session.plan.steps.map((step, index) => {
         const lesson = session.lessons[index]
         const savedAnswers = answerFields(session.answers[index], lesson?.questions.length || 0)
@@ -238,7 +248,6 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     {onOpenSource && (!session || editing) && <Link className="cd-outline" href="/apprendre?library=1">{controls.library}</Link>}
     {saveFailed && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-base text-red-900">{copy.saveError}</p>}
     {(!session || editing) ? <form onSubmit={event => { event.preventDefault(); void createPlan() }} className="cd-panel mx-auto max-w-5xl space-y-4 p-5 sm:p-8">
-      {session && <div className="space-y-3"><p className="text-base leading-7">{copy.replace}</p><Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => exportCourse()}>{copy.export}</Button></div>}
       <fieldset disabled={(!!pending || voiceBusy)} className="cd-learning-fields grid min-w-0 gap-5 disabled:opacity-70">
         {documentId && <fieldset className="col-span-full min-w-0" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <legend className="text-base font-semibold">{controls.scope}</legend>
@@ -251,9 +260,29 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
           </div>
           {wholePdf && <p className="text-sm leading-6 text-[var(--cd-muted)]">{controls.description}</p>}
         </fieldset>}
-        {!wholePdf && <label className="block text-base font-semibold">{copy.topic}<input required value={profile.topic} onChange={event => setProfile({ ...profile, topic: event.target.value })} maxLength={500} className={fieldClass} placeholder={copy.topicPlaceholder} /></label>}
-        <label className={`block text-base font-semibold ${wholePdf ? 'col-span-full' : ''}`}>{copy.level}<select value={profile.level} onChange={event => setProfile({ ...profile, level: event.target.value as LearningProfile['level'] })} className={fieldClass}>{(['beginner', 'intermediate', 'advanced'] as const).map(level => <option key={level} value={level}>{copy[level]}</option>)}</select></label>
-        {!wholePdf && <label className="col-span-full block text-base font-semibold">{copy.goal}{documentId && <span className="ms-2 text-sm font-normal text-[var(--cd-muted)]">{controls.optional}</span>}<textarea required={!documentId} value={profile.goal} onChange={event => setProfile({ ...profile, goal: event.target.value })} maxLength={800} rows={2} className={fieldClass} placeholder={copy.goalPlaceholder} /></label>}
+        <fieldset className="col-span-full min-w-0">
+          <legend className="text-base font-semibold">{fr ? 'Comment veux-tu travailler ?' : 'How do you want to study?'}</legend>
+          <div className="cd-pdf-scope cd-study-purpose">
+            {purposes.map((purpose, index) => <label key={purpose}>
+              <input className="sr-only" type="radio" name="purpose" checked={index === activity} onChange={() => setProfile({ ...profile, purpose })} />
+              {formats[language][index]}
+            </label>)}
+          </div>
+          <p className="cd-meta" aria-live="polite">{(fr
+            ? ['Une explication pas à pas, puis un exemple et une question.', 'Les notions clés, les pièges fréquents et un test de mémoire.', 'Un exercice résolu, puis des exercices à faire seul.']
+            : ['A step-by-step explanation, an example and a question.', 'Key ideas, common mistakes and a recall check.', 'A worked example followed by independent exercises.'])[activity]}</p>
+        </fieldset>
+        {!wholePdf && <label className="col-span-full block text-base font-semibold">{copy.topic}<input required value={profile.topic} onChange={event => setProfile({ ...profile, topic: event.target.value })} maxLength={500} className={fieldClass} placeholder={copy.topicPlaceholder} /></label>}
+        <div className="min-w-0">
+          <label className="block text-base font-semibold">{fr ? 'Classe ou programme' : 'Grade or syllabus'} <span className="ms-1 text-sm font-normal text-[var(--cd-muted)]">{controls.optional}</span>
+            <input maxLength={160} list={courseList} value={profile.curriculum || ''} onChange={event => setProfile({ ...profile, curriculum: event.target.value })}
+              className={fieldClass} placeholder={fr ? 'Ex. France, seconde, maths' : 'e.g. England, Year 10, GCSE maths'} />
+          </label>
+          <datalist id={courseList}>{fr && <option value={frenchMathCourse} />}</datalist>
+          {teachingAnchor(profile) && !documentId && <a className="cd-link mt-1 text-sm" href={curriculumSource} target="_blank" rel="noopener noreferrer">{fr ? 'Repères de seconde · Éduscol' : 'French seconde guidance · Éduscol'}</a>}
+        </div>
+        <label className="block text-base font-semibold">{copy.level}<select value={profile.level} onChange={event => setProfile({ ...profile, level: event.target.value as LearningProfile['level'] })} className={fieldClass}>{(['beginner', 'intermediate', 'advanced'] as const).map(level => <option key={level} value={level}>{copy[level]}</option>)}</select></label>
+        {!wholePdf && <label className="col-span-full block text-base font-semibold">{copy.goal}{documentId && <span className="ms-2 text-sm font-normal text-[var(--cd-muted)]">{controls.optional}</span>}<textarea required={!documentId} value={profile.goal} onChange={event => setProfile({ ...profile, goal: event.target.value })} maxLength={800} rows={2} className={fieldClass} placeholder={teachingAnchor(profile) ? (fr ? 'Ex. résoudre un exercice de contrôle sans aide.' : 'e.g. solve a test problem without help.') : copy.goalPlaceholder} /></label>}
         <details className="col-span-full" open={profile.knowledge ? true : undefined}>
           <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-[var(--cd-brand-hover)]">{language === 'fr' ? 'Préciser mes difficultés (facultatif)' : 'Add context (optional)'}</summary>
           <label className="block text-base font-semibold">{copy.knowledge}<textarea value={profile.knowledge} onChange={event => setProfile({ ...profile, knowledge: event.target.value })} maxLength={1200} rows={3} className={fieldClass} placeholder={copy.knowledgePlaceholder} /></label>
@@ -270,7 +299,8 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     </form> : <>
       <header className="cd-plan-title">
         <div className="min-w-0">
-          <p>{title?.level && title.level + ' · '}{session.plan.steps.length} {fr ? 'étapes' : 'steps'}</p>
+          <p>{[session.profile.curriculum || title?.level, session.profile.purpose && formats[language][purposes.indexOf(session.profile.purpose)],
+            `${session.plan.steps.length} ${fr ? 'étapes' : 'steps'}`].filter(Boolean).join(' · ')}</p>
           {onOpenSource ? <h2>{title?.title}</h2> : <h1>{title?.title}</h1>}
         </div>
         <div className="cd-plan-actions" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>
@@ -287,6 +317,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
           }}><Plus aria-hidden="true" /></button>
         </div>
       </header>
+      {documentId && !onOpenSource && <Link className="cd-link inline-flex max-w-full items-center gap-2" href={`/documents/${documentId}`}><BookOpen className="size-4 shrink-0" /><span className="truncate">{documentName || copy.openPdf}</span></Link>}
       {session.completed.length === session.plan.steps.length && <div role="status" className="rounded-xl border border-green-200 bg-green-50 p-4 text-green-900"><p className="font-semibold">{copy.done}</p><p className="mt-2 text-base leading-7">{copy.congratulations}</p></div>}
       <div data-lesson={lesson ? true : undefined} className="learning-grid grid min-w-0 items-start gap-4 lg:gap-5">
         <nav aria-label={copy.program} className="learning-program min-w-0 rounded-[var(--cd-radius-panel)] border border-[var(--cd-line)] bg-[var(--cd-paper)] p-4">

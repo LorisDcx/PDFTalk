@@ -34,10 +34,6 @@ export function UsageCard() {
           <Gauge className="size-[18px]" aria-hidden />
           {trial ? t('freeTrial') : plan.name}
         </strong>
-        <span className="tabular-nums">{format.format(usage)} / {format.format(limit)} {period.toLocaleLowerCase(language)}</span>
-        <div role="progressbar" aria-label={period} aria-valuenow={Math.min(usage, limit)} aria-valuemin={0} aria-valuemax={limit} className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-[#eee1d7] sm:block">
-          <div className="h-full rounded-full bg-[var(--cd-brand)]" style={{width: `${Math.min(usage / limit * 100, 100)}%`}} />
-        </div>
         {usage / limit >= .8 && <span className="font-semibold text-[var(--cd-brand-hover)]">{warning}</span>}
         {trial && <span>{t(remaining === 1 ? 'trialDayRemainingLabel' : 'trialDaysRemainingLabel').replace('{count}', format.format(remaining))}</span>}
       </>}

@@ -60,19 +60,27 @@ export async function POST(request: NextRequest) {
       inputTokens: response.usage?.prompt_tokens, outputTokens: response.usage?.completion_tokens,
       totalTokens: response.usage?.total_tokens, quotaPages: learningCost[input.action] })
     const result: unknown = JSON.parse(response.choices[0]?.message?.content || '{}')
+    if (input.action !== 'coach' && result && typeof result === 'object' && 'unsupported' in result && result.unsupported === true) {
+      return NextResponse.json({ code: 'topic_unsupported' }, { status: 422 })
+    }
     let data
     if (input.action === 'plan') {
       const plan = learningPlanSchema.parse(result)
       if (plan.steps.some(step => !isCourseQuestion(step.title))) throw new Error('Plan focuses on document metadata')
+      const skills = new Set(plan.steps.map(step => step.title.toLowerCase().replace(/^\s*\d+[.)-]?\s*/, '').trim()))
+      if (skills.size !== plan.steps.length) throw new Error('Duplicate learning steps')
       data = { plan }
     } else if (input.action === 'lesson') {
       const lesson = learningLessonSchema.parse(result)
-      lesson.questions = lesson.questions.filter(isCourseQuestion)
+      lesson.questions = [...new Set(lesson.questions.filter(isCourseQuestion))]
       if (!lesson.questions.length) throw new Error('No course questions generated')
       const content = formatChatAnswer(lesson.content)
       if (!content || !isRenderableChatAnswer(content)) throw new Error('Invalid lesson formatting')
-      const source = fullSource && lesson.sourceQuote && lesson.sourceQuote.trim().split(/\s+/).length <= 25 ? verifySourceQuote(fullSource, lesson.sourceQuote) : null
-      data = { lesson: { ...lesson, content, sourceQuote: source?.quote || '', source } }
+      const quote = lesson.sourceQuote?.trim() || ''
+      const excerpt = source && quote.split(/\s+/).length <= 25 ? verifySourceQuote(source, quote) : null
+      const evidence = fullSource && excerpt ? verifySourceQuote(fullSource, quote, excerpt.page) : null
+      if (fullSource && !evidence) return NextResponse.json({ code: 'source_unverified' }, { status: 422 })
+      data = { lesson: { ...lesson, content, sourceQuote: evidence?.quote || '', source: evidence } }
     } else {
       const feedback = learningFeedbackSchema.parse(result)
       const answer = formatChatAnswer(feedback.answer)
@@ -108,6 +116,7 @@ export async function POST(request: NextRequest) {
       }
       data = { ...feedback, answer, audio, fallback, voiceRemaining, voiceLimit, mastered: input.mode === 'evaluate' && feedback.mastered }
     }
+    if (request.signal.aborted) return NextResponse.json({ code: 'cancelled' }, { status: 499 })
     const failure = input.action === 'coach' ? null : await chargeLearningGeneration(access)
     if (failure) return failure
     return NextResponse.json({ ...data, pagesUsed: learningCost[input.action], ...(allowance ? { includedRequestsRemaining: allowance.remaining, includedRequestsLimit: allowance.limit, resetAt: allowance.resetAt } : {}) }, { headers: { 'Cache-Control': 'no-store' } })

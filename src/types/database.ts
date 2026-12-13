@@ -65,6 +65,7 @@ export interface Database {
           user_id: string
           file_name: string
           file_path: string
+          processing_started_at: string | null
           file_size: number
           pages_count: number
           document_type: string | null
@@ -76,6 +77,7 @@ export interface Database {
           user_id: string
           file_name: string
           file_path: string
+          processing_started_at?: string | null
           file_size: number
           pages_count: number
           document_type?: string | null
@@ -87,6 +89,7 @@ export interface Database {
           user_id?: string
           file_name?: string
           file_path?: string
+          processing_started_at?: string | null
           file_size?: number
           pages_count?: number
           document_type?: string | null

@@ -27,6 +27,7 @@ export function Flashcards({ documentId, onFlashcardsChange, onStateChange }: {
   const [count, setCount] = useState(10)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [generating, setGenerating] = useState(false)
+  const [generationError, setGenerationError] = useState('')
   const [justCreated, setJustCreated] = useState(false)
   const { t, language } = useLanguage()
   const { profile, refreshProfile } = useAuth()
@@ -67,6 +68,8 @@ export function Flashcards({ documentId, onFlashcardsChange, onStateChange }: {
   useEffect(() => { onStateChange(state) }, [state, onStateChange])
 
   async function generateCards() {
+    if (generating) return
+    setGenerationError('')
     setGenerating(true)
     try {
       const response = await fetch('/api/flashcards', {
@@ -78,6 +81,13 @@ export function Flashcards({ documentId, onFlashcardsChange, onStateChange }: {
         if (response.status === 403 && ['insufficient_pages', 'monthly_limit_reached', 'daily_limit_reached', 'quota_exceeded'].includes(result.code)) {
           throw new Error(t('insufficientPages'))
         }
+        if (result.code === 'deck_changed') {
+          setDialogOpen(false)
+          await loadCards()
+          toast({ title: fr ? 'Les cartes ont déjà changé. Le dernier paquet a été rechargé.' : 'The cards changed. The latest deck was reloaded.' })
+          return
+        }
+        if (result.code === 'source_unavailable') throw new Error(fr ? 'Actualise la fiche pour retrouver le texte du PDF. Aucune page débitée.' : 'Refresh your notes to restore the PDF text. No pages charged.')
         throw new Error(result.code === 'generation_incomplete' ? adaptive.generationIncomplete : result.code === 'subscription_expired' ? t('accessExpired') :
           response.status === 503 || result.error === 'Document unavailable' ? t('notAvailable') : t('unexpectedError'))
       }
@@ -87,7 +97,7 @@ export function Flashcards({ documentId, onFlashcardsChange, onStateChange }: {
       if (!await loadCards()) throw new Error(c.loadFailed)
       window.dispatchEvent(new Event('cramdesk:flashcards-changed'))
     } catch (error) {
-      toast({ title: t('error'), description: error instanceof Error ? error.message : t('unexpectedError'), variant: 'destructive' })
+      setGenerationError(error instanceof TypeError ? (fr ? 'Connexion interrompue. Vérifie tes cartes avant de relancer.' : 'Connection interrupted. Check your cards before trying again.') : error instanceof Error ? error.message : t('unexpectedError'))
     } finally {
       setGenerating(false)
     }
@@ -106,16 +116,17 @@ export function Flashcards({ documentId, onFlashcardsChange, onStateChange }: {
           (fr ? 'Transforme les points clés de ce cours en questions et retourne chaque carte pour vérifier ta réponse.' : 'Turn the key ideas in this PDF into questions. Flip each card to check your answer.')}</p>}
       <div className="mt-5 flex flex-wrap gap-3">
         {cards.length > 0 && <Link href={`/flashcards?document=${encodeURIComponent(documentId)}`} className="cd-action">{c.openCards}<ArrowRight className="size-4" /></Link>}
-        <Dialog open={dialogOpen} onOpenChange={open => { if (!generating) setDialogOpen(open) }}>
+        <Dialog open={dialogOpen} onOpenChange={open => { if (!generating) { setDialogOpen(open); setGenerationError('') } }}>
           <DialogTrigger asChild><Button type="button" variant={cards.length ? 'outline' : 'default'} className={cards.length ? 'cd-outline' : 'cd-action'}>{cards.length ? t('regenerate') : c.createCards}</Button></DialogTrigger>
           <DialogContent closeLabel={fr ? 'Fermer' : 'Close'} lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'} className="max-h-[90dvh] w-[calc(100%-24px)] overflow-y-auto rounded-2xl sm:rounded-2xl border-[var(--cd-line)] bg-[var(--cd-paper)] sm:max-w-md">
             <DialogHeader><DialogTitle className="font-editorial text-2xl">{c.createCards}</DialogTitle><DialogDescription>{t('flashcardsDesc')}</DialogDescription></DialogHeader>
             <div className="space-y-4 py-3">
               <label htmlFor="document-card-count" className="block text-sm font-bold">{t('numberOfCards')}</label>
-              <div className="flex items-center gap-4"><input id="document-card-count" type="range" min={5} max={maxCount} step={5} value={safeCount} onChange={event => setCount(Number(event.target.value))} className="min-h-11 min-w-0 flex-1 accent-[var(--cd-brand)]" /><output htmlFor="document-card-count" className="w-10 text-center text-xl font-bold tabular-nums">{safeCount}</output></div>
+              <div className="flex items-center gap-4"><input id="document-card-count" disabled={generating} type="range" min={5} max={maxCount} step={5} value={safeCount} onChange={event => setCount(Number(event.target.value))} className="min-h-11 min-w-0 flex-1 accent-[var(--cd-brand)]" /><output htmlFor="document-card-count" className="w-10 text-center text-xl font-bold tabular-nums">{safeCount}</output></div>
               <p className="text-sm text-[var(--cd-muted)]">{t('pageCost').replace('{count}', String(Math.ceil(safeCount / 5)))}</p>
               {cards.length > 0 && <p className="rounded-xl border border-[#e9cdbd] bg-[#fff4ec] p-3 text-sm text-[#734b40]">{c.replaceWarning}</p>}
             </div>
+            {generationError && <p role="alert" className="cd-alert">{generationError}</p>}
             <DialogFooter><Button type="button" onClick={() => void generateCards()} disabled={generating} className="min-h-11 w-full bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]">{generating ? <><Loader2 className="me-2 size-4 animate-spin" />{t('generatingCards')}</> : <>{t('generate')} {safeCount} {t('cards')}</>}</Button></DialogFooter>
           </DialogContent>
         </Dialog>

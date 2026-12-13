@@ -77,6 +77,7 @@ export default function DocumentPage() {
   const workspaceRef = useRef<HTMLDivElement>(null)
   const pdfSignedAt = useRef(0)
   const pdfSignedFor = useRef<string | null>(null)
+  const [staleAttempt, setStaleAttempt] = useState('')
   const [retrying, setRetrying] = useState(false)
   const [translatedSummary, setTranslatedSummary] = useState<string[] | null>(null)
   const [translatedReview, setTranslatedReview] = useState<string | null>(null)
@@ -191,17 +192,18 @@ export default function DocumentPage() {
       try {
         const { data } = await supabase
           .from('documents')
-          .select('status')
+          .select('status, processing_started_at')
           .eq('id', documentId)
           .eq('user_id', userId)
           .single()
-        if (data?.status && data.status !== 'processing') await loadDocument()
+        if (data?.status && (data.status !== 'processing' || data.processing_started_at !== document.processing_started_at)) await loadDocument()
+        else if (data?.processing_started_at && Date.parse(data.processing_started_at) < Date.now() - 120000) setStaleAttempt(data.processing_started_at)
       } finally {
         checking = false
       }
     }, 5000)
     return () => window.clearInterval(interval)
-  }, [document?.status, documentId, loadDocument, supabase, userId])
+  }, [document?.status, document?.processing_started_at, documentId, loadDocument, supabase, userId])
 
   const openPdf = useCallback(async (page?: number) => {
     if (!document) return
@@ -378,13 +380,13 @@ export default function DocumentPage() {
           </div>
         </header>
 
-        {document.status === 'processing' ? (
+        {document.status === 'processing' && document.processing_started_at !== staleAttempt ? (
           <div className="mx-auto max-w-3xl px-5 py-20 text-center">
             <div className="mx-auto mb-6 flex size-16 items-center justify-center rounded-2xl bg-[#eee1e9] text-[#673b58]"><Loader2 className="size-7 animate-spin" /></div>
             <h2 className="font-editorial text-3xl">{t('processing')}</h2>
             <p className="mt-3 text-[#756772]">{t('aiAnalyzing')}</p>
           </div>
-        ) : document.status === 'failed' ? (
+        ) : document.status !== 'completed' ? (
           <div className="mx-auto max-w-3xl px-5 py-20 text-center">
             <div className="mx-auto mb-6 flex size-16 items-center justify-center rounded-2xl bg-[#f7e6e2] text-[#a0443d]"><AlertCircle className="size-7" /></div>
             <h2 className="cd-heading">{language === 'fr' ? 'L’analyse s’est interrompue' : 'Analysis stopped'}</h2>
@@ -508,7 +510,7 @@ export default function DocumentPage() {
                   <Flashcards key={document.id} documentId={document.id} onFlashcardsChange={setFlashcards} onStateChange={setCardState} />
                 </div>
                 <div hidden={activeView !== 'summary' && activeView !== 'quiz'} className="cd-tool cd-practice">
-                  <Quiz key={document.id} documentId={document.id} flashcards={flashcards} cardState={cardState} onViewCards={() => showView('cards')} openFromCards={openCardsQuiz} onAutoOpen={() => setOpenCardsQuiz(false)} />
+                  <Quiz key={`${userId}:${document.id}:${language}`} documentId={document.id} flashcards={flashcards} cardState={cardState} onViewCards={() => showView('cards')} openFromCards={openCardsQuiz} onAutoOpen={() => setOpenCardsQuiz(false)} />
                   {activeView === 'summary' && <div className="mt-4">
                     <Slides key={document.id} documentId={document.id} />
                   </div>}

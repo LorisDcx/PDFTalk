@@ -129,9 +129,13 @@ const generated = await (await POST(request({ ...lessonInput, documentId }))).js
 assert.equal(generated.lesson.source.page, 2)
 assert.equal(generated.pagesUsed, costs.learningCost.lesson)
 modelResult = { ...lesson, sourceQuote: 'An invented quote that is not in the document.' }
-const unverified = (await (await POST(request({ ...lessonInput, documentId }))).json()).lesson
-assert.equal(unverified.source, null)
-assert.equal(unverified.sourceQuote, '')
+const beforeInvalidSource = charges
+const unverified = await POST(request({ ...lessonInput, documentId }))
+assert.equal(unverified.status, 422)
+assert.equal((await unverified.json()).code, 'source_unverified')
+modelResult = { unsupported: true }
+assert.equal((await (await POST(request({ ...lessonInput, documentId }))).json()).code, 'topic_unsupported')
+assert.equal(charges, beforeInvalidSource)
 modelResult = { ...lesson, questions: [] }
 const chargesBeforeInvalid = charges
 assert.equal((await POST(request(lessonInput))).status, 502)
@@ -164,6 +168,12 @@ assert.equal(learningError('learning_daily_limit', learningCopy.fr), learningCop
 coachingCode = null
 chargeFailure = null
 assert.equal((await SPEECH(request({ text: 'Read me', voice: 'invalid', language: 'en' }))).status, 400)
+const cancelSpeech = new AbortController()
+const cancelled = new Request(request({ text: lesson.narration, voice: 'marin', language: 'en' }), { signal: cancelSpeech.signal })
+const beforeCancel = charges
+cancelSpeech.abort()
+assert.equal((await SPEECH(cancelled)).status, 499)
+assert.equal(charges, beforeCancel)
 assert.equal(speechCalls, 0)
 const audio = await SPEECH(request({ text: lesson.narration, voice: 'marin', language: 'en' }))
 assert.equal(audio.status, 200)

@@ -18,13 +18,15 @@ function pageMarkers(content: string) {
 }
 
 /** Only surface citations that are literally present in the stored source text. */
-export function verifySourceQuote(content: string, quote: string) {
+export function verifySourceQuote(content: string, quote: string, preferredPage?: number | null) {
   const normalizedQuote = quote.replace(/\s+/g, ' ').normalize('NFKC').trim()
   if (normalizedQuote.length < 12 || normalizedQuote.length > 500) return null
   const markers = pageMarkers(content)
   const normalize = (text: string) => text.replace(/\s+/g, ' ').normalize('NFKC')
   if (!markers.length) return normalize(content).includes(normalizedQuote) ? { quote: quote.trim(), page: null } : null
-  for (let index = 0; index < markers.length; index++) {
+  const first = preferredPage ? Math.max(0, markers.findIndex(marker => marker.page === preferredPage)) : 0
+  for (let offset = 0; offset < markers.length; offset++) {
+    const index = (first + offset) % markers.length
     const start = markers[index].start + `[[PAGE ${markers[index].page}]]`.length
     const end = markers[index + 1]?.start ?? content.length
     if (normalize(content.slice(start, end)).includes(normalizedQuote)) {
@@ -94,7 +96,7 @@ type CourseStep = { title: string; objective: string; endPage?: number }
 // on the pages assigned to each lesson, without increasing the number of calls.
 export function wholeCourseContext(content: string, steps?: CourseStep[], index = 0) {
   const budget = steps ? 24000 : 36000
-  if (content.length <= budget) return content
+  if (!steps && content.length <= budget) return content
   const pages = pageMarkers(content)
   const preamble = content.slice(0, Math.min(500, pages[0]?.start ?? 0))
   const step = steps?.[index]
@@ -105,7 +107,7 @@ export function wholeCourseContext(content: string, steps?: CourseStep[], index 
     const valid = boundaries.at(-1) === pages.length && boundaries.every((end, i) => end > (boundaries[i - 1] ?? 0))
     if (valid) {
       selected = preamble + content.slice(pages[boundaries[index - 1] ?? 0].start, pages[boundaries[index]]?.start)
-    } else {
+    } else if (content.length > budget) {
       const offset = (i: number) => pages.length >= steps.length
         ? (pages[Math.floor(i * pages.length / steps.length)]?.start ?? content.length)
         : Math.floor(i * content.length / steps.length)

@@ -11,8 +11,8 @@ import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/use-toast'
 import { createClient } from '@/lib/supabase/client'
 import { useLanguage } from '@/lib/i18n'
-import { clearPendingDocument, loadPendingDocument } from '@/lib/pending-document'
-import { DocumentImportError, importStudyDocument, type ImportStage } from '@/lib/document-import'
+import { clearPendingDocument, hasPendingUpload, loadPendingDocument } from '@/lib/pending-document'
+import { DocumentImportError, importStudyDocument, type ImportStage, type UploadReceipt } from '@/lib/document-import'
 import { getPlanLimits } from '@/lib/plans'
 
 const copy = {
@@ -43,6 +43,7 @@ export function DocumentImportProvider({ children }: { children: ReactNode }) {
   const [stage, setStage] = useState<ImportStage | null>(null)
   const [failure, setFailure] = useState<DocumentImportError | null>(null)
   const [recovered, setRecovered] = useState(false)
+  const receipt = useRef<UploadReceipt>({})
   const recovering = useRef(false)
   const busy = useRef(false)
   const owner = useRef<string | undefined>(undefined)
@@ -55,6 +56,7 @@ export function DocumentImportProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (owner.current !== user?.id) {
       owner.current = user?.id
+      receipt.current = {}
       recovering.current = false
       queueMicrotask(() => { if (owner.current !== user?.id) return; if (!user) setOpen(false); setInitialFile(undefined); setFailure(null); setRecovered(false) })
     }
@@ -62,7 +64,7 @@ export function DocumentImportProvider({ children }: { children: ReactNode }) {
     if (window.location.hash === '#upload-panel' || new URLSearchParams(window.location.search).get('import') === '1') {
       queueMicrotask(() => { if (owner.current === user.id) openImport() })
     }
-    try { if (!sessionStorage.getItem('processPendingDocument')) return } catch { return }
+    if (!hasPendingUpload(user.id)) return
     recovering.current = true
     loadPendingDocument().then(file => {
       if (owner.current !== user.id) return
@@ -81,17 +83,33 @@ export function DocumentImportProvider({ children }: { children: ReactNode }) {
     if (!user || busy.current) return false
     busy.current = true; setFailure(null)
     try {
-      const id = await importStudyDocument(file, { userId: user.id, language, storage: supabase.storage.from('documents'), onStage: setStage })
+      const id = await importStudyDocument(file, { userId: user.id, language, receipt: receipt.current, storage: supabase.storage.from('documents'), onStage: setStage })
       if (owner.current !== user.id) return false
       try { await clearPendingDocument(); sessionStorage.removeItem('pendingDocument'); sessionStorage.removeItem('processPendingDocument') } catch { /* Import already succeeded. */ }
       try { await refreshProfile() } catch { /* Do not turn a completed import into a failure. */ }
       toast({ title: t('documentUploaded'), description: c.saved })
       setOpen(false)
       setInitialFile(undefined)
-      router.push(`/documents/${id}`)
+      const marker = `cramdesk-guide-first-import:${user.id}`
+      let fromGuide = user.user_metadata.signup_source === 'quizlet-guide'
+      try {
+        if (fromGuide && !localStorage.getItem(marker)) localStorage.setItem(marker, '1')
+        else fromGuide = false
+      } catch { /* Optional navigation preference */ }
+      router.push(`/documents/${id}${fromGuide ? '?view=cards' : ''}`)
       return true
     } catch (error) {
       if (owner.current !== user.id) return false
+      // After a receipt the server owns the retry. Don't offer a second upload on the next visit.
+      if (error instanceof DocumentImportError && error.documentId) {
+        if (recovered && hasPendingUpload(user.id)) {
+          try { await clearPendingDocument(); sessionStorage.removeItem('pendingDocument'); sessionStorage.removeItem('processPendingDocument') } catch {}
+        }
+        if (owner.current !== user.id) return false
+        setRecovered(false)
+        setInitialFile(undefined)
+        receipt.current = {}
+      }
       setFailure(error instanceof DocumentImportError ? error : new DocumentImportError('service_unavailable'))
       return false
     } finally { busy.current = false; setStage(null) }
@@ -103,7 +121,8 @@ export function DocumentImportProvider({ children }: { children: ReactNode }) {
       ? `Ce PDF demande ${failure.pagesRequired} pages de quota. Il t’en reste ${failure.pagesRemaining}.`
       : `This PDF needs ${failure.pagesRequired} quota pages. You have ${failure.pagesRemaining} left.`
     : c.quota
-  const message = failure ? ({ pdf_invalid: t('pdfInvalid'), pdf_password_protected: t('pdfPasswordProtected'), pdf_too_complex: t('pdfTooComplex'), no_text_extracted: t('pdfNoText'), file_too_large: t('fileTooLarge').replace('{size}', '20 MB'), unauthorized: c.reconnect, profile_not_found: c.reconnect, pending_missing: c.missing, storage_unavailable: c.storage, access_denied: c.denied } as Record<string, string>)[failure.code] || (quota ? quotaMessage : expired ? c.expired : failure.documentId ? c.processingError : c.service) : null
+  const pageLimit = getPlanLimits(profile?.current_plan ?? null).maxPagesPerDocument
+  const message = failure ? ({ document_too_long: language === 'fr' ? `Ton forfait accepte jusqu’à ${pageLimit} pages par PDF. Choisis une partie du cours.` : `Your plan supports PDFs up to ${pageLimit} pages. Choose a section of the course.`, processing_conflict: language === 'fr' ? 'Ce PDF est déjà en préparation. Suis son avancement dans tes documents.' : 'This PDF is already being prepared. Check progress in Documents.', pdf_invalid: t('pdfInvalid'), pdf_password_protected: t('pdfPasswordProtected'), pdf_too_complex: t('pdfTooComplex'), no_text_extracted: t('pdfNoText'), file_too_large: t('fileTooLarge').replace('{size}', '20 MB'), unauthorized: c.reconnect, profile_not_found: c.reconnect, pending_missing: c.missing, storage_unavailable: c.storage, access_denied: c.denied } as Record<string, string>)[failure.code] || (quota ? quotaMessage : expired ? c.expired : failure.documentId ? c.processingError : c.service) : null
 
   return <ImportContext.Provider value={{ openImport, isImportOpen: open }}>{children}
     <Dialog open={open} onOpenChange={value => { if (!busy.current) setOpen(value) }}>
@@ -111,7 +130,7 @@ export function DocumentImportProvider({ children }: { children: ReactNode }) {
         <DialogHeader className="pe-7 text-start"><DialogTitle className="font-editorial text-3xl">{c.title}</DialogTitle><DialogDescription className="mt-2 text-base leading-7 text-[var(--cd-muted)]">{c.description}</DialogDescription></DialogHeader>
         {recovered && !stage && <p role="status" className="text-base text-[var(--cd-muted)]">{c.recovered}</p>}
         {failure && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-base text-red-900"><p className="flex items-center gap-2 font-semibold"><AlertCircle className="size-5 shrink-0" aria-hidden="true" />{c.failed}</p><p className="mt-2 leading-7">{message}</p>{initialFile && !quota && !expired && !failure.documentId && <p className="mt-1 leading-7">{c.retry}</p>}{failure.documentId && <Link href={`/documents/${failure.documentId}`} onClick={() => setOpen(false)} className="mt-2 inline-flex min-h-11 items-center font-semibold underline">{c.open}</Link>}{(quota || expired || failure.code === 'access_denied') && <Link href="/billing" onClick={() => setOpen(false)} className="mt-2 inline-flex min-h-11 items-center font-semibold underline">{c.account}</Link>}</div>}
-        {!user ? <Button asChild className="min-h-11"><Link href="/login">{c.reconnect}</Link></Button> : <FileUpload key={initialFile ? `${initialFile.name}-${initialFile.lastModified}` : 'new'} initialFile={initialFile} onFileChange={file => { setInitialFile(file); setFailure(null); setRecovered(false) }} onUpload={upload} busyLabel={stage ? c[stage] : undefined} />}
+        {failure?.documentId ? <button type="button" className="cd-link min-h-11" onClick={() => { setInitialFile(undefined); setFailure(null); setRecovered(false); receipt.current = {} }}>{language === 'fr' ? 'Choisir un autre PDF' : 'Choose another PDF'}</button> : !user ? <Button asChild className="min-h-11"><Link href="/login">{c.reconnect}</Link></Button> : <FileUpload key={initialFile ? `${initialFile.name}-${initialFile.lastModified}` : 'new'} initialFile={initialFile} onFileChange={file => { if (receipt.current.file !== file) receipt.current = {}; setInitialFile(file); setFailure(null); setRecovered(false) }} onUpload={upload} busyLabel={stage ? c[stage] : undefined} />}
         {stage && <div role="status" aria-live="polite"><ol className="space-y-3">{(['checking', 'uploading', 'processing'] as const).map((step, index) => { const current = ['checking', 'uploading', 'processing'].indexOf(stage); return <li key={step} className={`flex items-center gap-3 text-base ${index > current ? 'text-[var(--cd-muted)]' : 'font-semibold text-[var(--cd-ink)]'}`}>{index < current ? <Check className="size-5 text-green-700" aria-hidden="true" /> : index === current ? <Loader2 className="size-5 animate-spin text-[var(--cd-brand)]" aria-hidden="true" /> : <FileText className="size-5" aria-hidden="true" />}{c[step]}</li> })}</ol><p className="mt-4 text-sm leading-6 text-[var(--cd-muted)]">{c.busy}</p></div>}
         {profile && <p className="text-sm text-[var(--cd-muted)]">PDF · 20 {language === 'fr' ? 'Mo' : 'MB'} · {getPlanLimits(profile.current_plan).maxPagesPerDocument} {c.pages}</p>}
       </DialogContent>

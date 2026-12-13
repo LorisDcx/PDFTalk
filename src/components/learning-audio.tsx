@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Headphones, Loader2, Play, Square, Volume2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { learningCost } from '@/lib/learning-cost'
 import { learningError, type LearningCopy } from '@/lib/learning-copy'
 import type { StudyLanguage } from '@/lib/study-language'
 import { LearningReader } from '@/components/learning-reader'
@@ -124,8 +125,8 @@ export function LearningAudio({ text, summary, language, copy, onUsage, cache }:
     </div>
     <div className="cd-audio-extra space-y-3" hidden={!expanded}>
       <p className="text-sm leading-6 text-[var(--cd-muted)]">{url
-        ? (fr ? 'Fichier IA prêt. Réécoute-le sans frais ou télécharge-le pour le garder.' : 'AI recording ready. Replay for free or download it to keep it.')
-        : (fr ? 'Le haut-parleur utilise gratuitement la voix de ton appareil. Crée un fichier avec une voix IA pour l’écouter hors ligne.' : 'The speaker uses your device voice for free. Create an AI recording to listen offline.')}</p>
+        ? (fr ? 'Réécoute gratuite pendant cette séance. Télécharge le fichier pour le conserver après avoir quitté le cours.' : 'Replay for free during this session. Download the file to keep it after leaving this course.')
+        : (fr ? 'Le haut-parleur lit gratuitement sur ton appareil. L’audio IA crée un fichier téléchargeable. Chaque nouvelle version utilise du quota.' : 'The speaker reads for free on your device. AI audio creates a downloadable file. Each new version uses your allowance.')}</p>
       {!url && script.length > 1100 && <p className="text-sm">{fr ? 'Le fichier sera une version condensée de la leçon.' : 'The file will be a condensed version of the lesson.'}</p>}
     <div className="flex flex-wrap items-end gap-3">
       <label className="text-base">{copy.voice}<select value={voice} onChange={event => {
@@ -146,6 +147,7 @@ export function LearningAudio({ text, summary, language, copy, onUsage, cache }:
       </>}
       {!url && <Button type="button" variant="outline" disabled={loading} onClick={() => void generate()} className="min-h-11 h-auto gap-2 whitespace-normal text-left">{loading && <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />}{loading ? copy.audioLoading : copy.listen}</Button>}
     </div>
+    {!url && !loading && <p className="text-sm text-[var(--cd-muted)]">{fr ? `Lecture sur l’appareil · 0 page. Fichier IA · ${learningCost.speech} pages.` : `Device voice · 0 pages. AI file · ${learningCost.speech} pages.`}</p>}
     {loading && <p role="status" className="text-base text-[var(--cd-muted)]">{copy.audioLoading}</p>}
     {url && <>
       <audio ref={audioRef} src={url} controls preload="metadata" className="w-full" aria-label={copy.aiVoice} onPause={() => setPlaying(false)} onPlay={event => { if (event.currentTarget.paused) return; setPlaying(true); window.dispatchEvent(new CustomEvent('cramdesk-stop-reading', { detail: audioRef.current })) }} onError={() => setError(copy.audioError)} />

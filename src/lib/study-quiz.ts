@@ -1,4 +1,5 @@
 import { selectQuizCards, type ProgressMap } from './study-scheduler.ts'
+import { answerKey, normalized, uniqueByQuestion } from './study-generation.ts'
 import { isCourseQuestion } from './course-question-quality.ts'
 
 export type QuizCard = { id: string; question: string; answer: string; sourceRef?: string }
@@ -32,15 +33,26 @@ function shuffled<T>(items: T[], random: () => number) {
   return result
 }
 
+export function usableQuizCards(cards: QuizCard[]) {
+  const answers = new Map<string, Set<string>>()
+  for (const card of cards) {
+    const key = normalized(card.question)
+    if (!answers.has(key)) answers.set(key, new Set())
+    answers.get(key)!.add(answerKey(card.answer))
+  }
+  return uniqueByQuestion(cards.filter(card => isCourseQuestion(card.question) && answerKey(card.answer) &&
+    answers.get(normalized(card.question))?.size === 1))
+}
+
 export function buildAdaptiveQuiz(cards: QuizCard[], progress: ProgressMap, requestedCount: number, now = Date.now(), random = Math.random): StudyQuizQuestion[] {
-  cards = cards.filter(card => isCourseQuestion(card.question))
-  const uniqueAnswers = [...new Map(cards.map(card => card.answer.trim()).filter(Boolean).map(answer => [answer.toLocaleLowerCase(), answer])).values()]
+  cards = usableQuizCards(cards)
+  const uniqueAnswers = [...new Map(cards.map(card => card.answer.trim()).filter(Boolean).map(answer => [answerKey(answer), answer])).values()]
   if (uniqueAnswers.length < 4) return []
 
   const chosen = selectQuizCards(cards, progress, now, Math.max(1, requestedCount))
   return chosen.map(card => {
     const answer = card.answer.trim()
-    const distractors = uniqueAnswers.filter(candidate => candidate.toLocaleLowerCase() !== answer.toLocaleLowerCase())
+    const distractors = uniqueAnswers.filter(candidate => answerKey(candidate) !== answerKey(answer))
       .map(candidate => ({ candidate, score: distractorScore(answer, candidate), tie: random() }))
       .sort((a, b) => b.score - a.score || a.tie - b.tie)
       .slice(0, 3).map(item => item.candidate)

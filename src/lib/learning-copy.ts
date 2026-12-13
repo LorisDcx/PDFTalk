@@ -20,6 +20,8 @@ export const learningCopy = {
     tutorLink: 'Échanger avec le professeur', returnLesson: 'Revenir à la leçon', correctionHint: 'Correction incluse dans ton accès, sans débit de pages.', feedback: 'Ta correction', practiceFallback: 'Explique avec tes propres mots : « {objective} ». Donne un exemple.', micDetails: 'Comment fonctionne la dictée ?', coachingLimit: 'Tu as atteint les demandes incluses aujourd’hui. Elles seront à nouveau disponibles à minuit UTC. Tu peux continuer à lire et réviser ton cours.',
     passed: 'Compréhension validée. Tu peux passer à la suite.', sourceQuote: 'Extrait vérifié', sourceMissing: 'Cette leçon ne contient pas d’extrait vérifié. Reviens au PDF pour contrôler les points importants.', openPdf: 'Voir le PDF source',
     export: 'Exporter', newCourse: 'Nouveau parcours', replace: 'Retrouve tes autres cours dans Mes parcours sur ce navigateur.', cancel: 'Revenir au parcours',
+    unsupported: 'Je ne trouve pas ce sujet dans les extraits du PDF. Précise le chapitre ou choisis un sujet libre. Aucune page débitée.',
+    unverified: 'Je n’ai pas pu vérifier la source de cette leçon. Réessaie ou précise le chapitre. Aucune page débitée.',
     sourceUnavailable: 'Le texte source de ce PDF doit être actualisé. Ouvre le document et actualise ses notes avant de créer le cours.',
     voice: 'Voix', listen: `Générer l’audio · ${learningCost.speech} pages`, audioLoading: 'La voix IA prépare la lecture…', aiVoice: 'Écouter et retenir · voix générée par IA', speed: 'Vitesse de lecture', download: 'Télécharger l’audio', audioError: 'La lecture audio est indisponible. Tu peux réessayer ; la leçon reste accessible.',
     audioContent: 'Contenu à écouter', audioLesson: 'Leçon', audioSummary: 'Résumé', browserHint: 'Voix du navigateur', browserRead: 'Lire à voix haute', browserError: 'Cette voix est indisponible dans ton navigateur. Essaie la voix IA ou un autre navigateur.', reading: 'Lecture en cours…', pause: 'Pause', resume: 'Reprendre', stop: 'Arrêter',
@@ -43,6 +45,8 @@ export const learningCopy = {
     tutorLink: 'Talk to your teacher', returnLesson: 'Return to the lesson', correctionHint: 'Feedback included in your access, without page deductions.', feedback: 'Your feedback', practiceFallback: 'Explain in your own words: “{objective}”. Give an example.', micDetails: 'How does dictation work?', coachingLimit: 'You have used today’s included requests. They reset at midnight UTC. You can keep reading and revising your course.',
     passed: 'Understanding confirmed. You can move on.', sourceQuote: 'Verified excerpt', sourceMissing: 'This lesson has no verified excerpt. Refer to the PDF to check important points.', openPdf: 'View source PDF',
     export: 'Export', newCourse: 'New course', replace: 'Your previous courses are available in My courses in this browser.', cancel: 'Return to course',
+    unsupported: 'I could not find this topic in the PDF excerpts. Specify a chapter or choose a standalone topic. No pages charged.',
+    unverified: 'I could not verify the lesson source. Try again or specify a chapter. No pages charged.',
     sourceUnavailable: 'The source text of this PDF needs updating. Open the document and refresh its study notes before creating the course.',
     voice: 'Voice', listen: `Generate audio · ${learningCost.speech} pages`, audioLoading: 'AI is preparing the audio…', aiVoice: 'Listen and remember · AI-generated voice', speed: 'Playback speed', download: 'Download audio', audioError: 'Audio is unavailable. Try again; your lesson is still available.',
     audioContent: 'Listen to', audioLesson: 'Lesson', audioSummary: 'Summary', browserHint: 'Browser voice', browserRead: 'Read aloud', browserError: 'Browser speech is unavailable. Try AI speech or another browser.', reading: 'Reading aloud…', pause: 'Pause', resume: 'Resume', stop: 'Stop',
@@ -59,6 +63,8 @@ export function learningError(code: string | null, copy: LearningCopy) {
   if (code === 'dictation_daily_limit') return copy.micLimit
   if (code === 'learning_daily_limit') return copy.coachingLimit
   if (code === 'document_unavailable') return copy.unavailable
+  if (code === 'topic_unsupported') return copy.unsupported
+  if (code === 'source_unverified') return copy.unverified
   if (code === 'source_unavailable') return copy.sourceUnavailable
   if (code === 'invalid_request') return copy.invalid
   if (code === 'unauthorized') return copy.login

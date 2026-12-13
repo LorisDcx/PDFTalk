@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { createClient } from '@/lib/supabase/client'
 import { getAuthErrorMessage, withAuthTimeout } from '@/lib/supabase/auth-request'
 import { useToast } from '@/components/ui/use-toast'
+import { rememberPendingOwner } from '@/lib/pending-document'
 import { formatFileSize } from '@/lib/utils'
 import { useLanguage } from '@/lib/i18n'
 import { authHref } from '@/lib/auth-navigation'
@@ -70,7 +71,7 @@ export default function SignupClient() {
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/auth/callback`,
-          data: { name, onboarding_pending: true, signup_source: source, signup_placement: attribution.placement, signup_with_pdf: !!pendingDoc },
+          data: { name, onboarding_pending: true, signup_tracking: 2, signup_source: source, signup_placement: attribution.placement, signup_with_pdf: !!pendingDoc },
         },
       }))
 
@@ -81,18 +82,7 @@ export default function SignupClient() {
         return
       }
 
-      if (authData.user && authData.session) {
-        // The database trigger creates the profile and starts the trial.
-        void Promise.resolve(supabase.from('analytics_events').insert({
-          user_id: authData.user.id,
-          event_type: 'signup',
-          event_data: { ...attribution, with_pdf: !!pendingDoc },
-        })).catch(error => console.error('Failed to record signup:', error))
-      }
-
-      try {
-        if (pendingDoc) sessionStorage.setItem('processPendingDocument', 'true')
-      } catch { /* Storage restrictions must not block account creation. */ }
+      if (pendingDoc && authData.user) rememberPendingOwner(authData.user.id)
 
       if (!authData.session) {
         setConfirmationEmail(email)

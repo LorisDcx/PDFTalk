@@ -6,6 +6,9 @@ import { ArrowRight, BookOpenText, CalendarDays, GraduationCap, Layers3, Loader2
 import { useAuth } from '@/components/auth-provider'
 import { ImportDocumentButton } from '@/components/document-import'
 import { DocumentCard } from '@/components/document-card'
+import { listCourses } from '@/lib/learning-history'
+import { courseHeading } from '@/lib/learning-presentation'
+import { quizDraftKey, resumeQuiz } from '@/lib/quiz-resume'
 import { StudyArt } from '@/components/study-art'
 import { UsageCard } from '@/components/usage-card'
 import { WorkspaceTutorialButton } from '@/components/workspace-onboarding'
@@ -80,6 +83,31 @@ export default function DashboardPage() {
     }
   }, [userId, activity])
 
+  const [resume, setResume] = useState<{ href: string; title: string; detail: string }>()
+  useEffect(() => {
+    if (!userId || !activity) return
+    const owner = userId
+    const { focus, cardIds } = activity
+    function updateResume() {
+      try {
+        const course = listCourses(localStorage, owner, language).courses.find(item => item.session.completed.length < item.session.plan.steps.length)
+        const quiz = focus?.status === 'completed' && resumeQuiz(localStorage.getItem(quizDraftKey(owner, focus.id, language)), new Set(cardIds))
+        if (focus && quiz && (!course || quiz.updated > course.updated)) {
+          setResume({ href: `/documents/${focus.id}?view=quiz`, title: focus.file_name.replace(/\.pdf$/i, ''),
+            detail: `Quiz · Question ${quiz.currentIndex + 1} / ${quiz.questions.length}` })
+        } else if (course) {
+          const params = new URLSearchParams({ resume: course.key.split(':')[4] || 'original' })
+          if (course.documentId) params.set('document', course.documentId)
+          setResume({ href: '/apprendre?' + params, title: courseHeading(course.session.plan.title, fr).title,
+            detail: `${fr ? 'Étape' : 'Step'} ${course.session.activeStep + 1} / ${course.session.plan.steps.length} · ${course.session.plan.steps[course.session.activeStep].title}` })
+        } else setResume(undefined)
+      } catch { setResume(undefined) }
+    }
+    const timer = window.setTimeout(updateResume, 0)
+    window.addEventListener('focus', updateResume)
+    return () => { clearTimeout(timer); window.removeEventListener('focus', updateResume) }
+  }, [userId, language, fr, activity])
+
   const doc = activity?.focus
   const ready = doc?.status === 'completed'
   const count = new Intl.NumberFormat(language).format(due)
@@ -103,6 +131,13 @@ export default function DashboardPage() {
         <button className="cd-outline mt-4" onClick={() => { setResult(undefined); setAttempt(value => value + 1) }}>{fr ? 'Réessayer' : 'Try again'}</button>
       </div>
     ) : <>
+      {resume && <Link href={resume.href} className="cd-resume-row">
+        <span className="min-w-0">
+          <strong className="block truncate">{resume.title}</strong>
+          <span className="cd-meta block truncate">{resume.detail}</span>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-2 font-semibold text-[var(--cd-brand-hover)]">{fr ? 'Reprendre' : 'Resume'} <ArrowRight className="size-4" /></span>
+      </Link>}
       <section className="cd-feature">
         {doc ? <div className="min-w-0">
           <p className="cd-kicker mb-4">{due ? <Layers3 className="size-4" /> : <BookOpenText className="size-4" />}
@@ -122,7 +157,9 @@ export default function DashboardPage() {
         </div> : <div>
           <p className="cd-kicker mb-4"><BookOpenText className="size-4" />{fr ? 'Première séance' : 'First session'}</p>
           <h2>{fr ? 'Quel cours veux-tu réviser ?' : 'What would you like to study?'}</h2>
-          <p className="mt-3">{fr ? 'Importe ton PDF pour obtenir une fiche de révision. Tu pourras ensuite créer des cartes ou un quiz.' : 'Upload your PDF for a set of study notes. You can then create flashcards or a quiz.'}</p>
+          <p className="mt-3">{user?.user_metadata.signup_source === 'quizlet-guide'
+              ? (fr ? 'Choisis ton cours pour préparer tes premières cartes. Tu pourras vérifier chaque réponse dans ton PDF.' : 'Choose your course PDF to create your first flashcards. Check each answer against the original text.')
+              : (fr ? 'Importe ton PDF pour obtenir une fiche de révision. Tu pourras ensuite créer des cartes ou un quiz.' : 'Upload your PDF for a set of study notes. You can then create flashcards or a quiz.')}</p>
           <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-1">
             <ImportDocumentButton className="cd-action">{fr ? 'Importer mon cours' : 'Upload my PDF'}</ImportDocumentButton>
             <Link className="cd-link" href="/apprendre">{fr ? 'Partir d’un sujet libre' : 'Start with a topic'}<ArrowRight /></Link>

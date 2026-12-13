@@ -4,7 +4,8 @@ import { extractTextFromPDF, prepareDocumentText, PDFExtractionError } from '@/l
 import { generateStudySheet } from '@/lib/openai'
 import { getPlanLimits } from '@/lib/plans'
 import { isTrialExpired } from '@/lib/utils'
-import { checkUserUsage, deductPages } from '@/lib/usage'
+import { checkUserUsage } from '@/lib/usage'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { usageFailureResponse } from '@/lib/usage-response'
 import { resolveStudyLanguage } from '@/lib/study-language'
 
@@ -34,22 +35,33 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    if (retryDocumentId) {
-      const { data: existing } = await supabase.from('documents')
-        .select('id, file_path, status').eq('id', retryDocumentId).eq('user_id', user.id).single()
-      if (!existing) return NextResponse.json({ error: 'Document unavailable' }, { status: 404 })
-      if (existing.file_path !== filePath || existing.status !== 'failed') {
-        return NextResponse.json({ error: 'This document cannot be retried' }, { status: 409 })
+    // A repeat after a lost response must resolve to the original upload.
+    const uploadId = filePath.slice(user.id.length + 1).match(/^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})-/i)?.[1]
+    const id = retryDocumentId || uploadId
+    let previousStart: string | null = null
+    if (id) {
+      const { data: existing, error } = await supabase.from('documents')
+        .select('id, file_path, status, processing_started_at').eq('id', id).eq('user_id', user.id).maybeSingle()
+      if (error) return NextResponse.json({ code: 'service_unavailable' }, { status: 503 })
+      if ((retryDocumentId && !existing) || (existing && existing.file_path !== filePath)) {
+        return NextResponse.json({ code: 'document_unavailable' }, { status: 409 })
+      }
+      if (existing?.status === 'completed') return NextResponse.json({ documentId: id, success: true })
+      if (existing?.status === 'processing' && retryDocumentId && existing.processing_started_at &&
+          Date.parse(existing.processing_started_at) < Date.now() - 120000) previousStart = existing.processing_started_at
+      if (existing && (!retryDocumentId || (existing.status !== 'failed' && !previousStart))) {
+        return NextResponse.json({ documentId: id, code: existing.status === 'processing' ? 'processing_conflict' : 'processing_failed' }, { status: 409 })
       }
     }
 
     // Profile
-    const { data: profile } = await supabase
+    const { data: profile, error: profileError } = await supabase
       .from('users')
       .select('*')
       .eq('id', user.id)
       .single()
 
+    if (profileError) return NextResponse.json({ code: 'service_unavailable' }, { status: 503 })
     if (!profile) {
       return NextResponse.json({ error: 'User profile not found' }, { status: 404 })
     }
@@ -58,7 +70,7 @@ export async function POST(request: NextRequest) {
     const hasAccess = profile.subscription_status === 'active' ||
       (profile.subscription_status === 'trialing' && profile.trial_end_at && !isTrialExpired(profile.trial_end_at))
     if (!hasAccess) {
-      return NextResponse.json({ error: 'Subscription required' }, { status: 403 })
+      return NextResponse.json({ code: 'subscription_expired', error: 'Subscription required' }, { status: 403 })
     }
 
     const planLimits = getPlanLimits(profile.current_plan)
@@ -105,7 +117,7 @@ export async function POST(request: NextRequest) {
 
     if (pdfData.numPages > planLimits.maxPagesPerDocument) {
       return NextResponse.json({
-        error: `Document exceeds page limit (max ${planLimits.maxPagesPerDocument} pages for your plan)`
+        code: 'document_too_long', error: `Document exceeds page limit (max ${planLimits.maxPagesPerDocument} pages for your plan)`
       }, { status: 400 })
     }
 
@@ -117,77 +129,45 @@ export async function POST(request: NextRequest) {
     const prepared = prepareDocumentText(pdfData)
     const pdfWarning = pdfData.warning || (prepared.sampled ? 'The document is long. The initial summary uses excerpts from every page; ask focused questions and verify the source.' : undefined)
 
-    // Create document record
-    const record = retryDocumentId
-      ? await supabase.from('documents').update({ status: 'processing', pages_count: pdfData.numPages } as any)
-          .eq('id', retryDocumentId).eq('user_id', user.id).eq('status', 'failed').select().single()
-      : await supabase.from('documents').insert({
-          user_id: user.id,
-          file_name: fileName,
-          file_path: filePath,
-          file_size: buffer.byteLength,
-          pages_count: pdfData.numPages,
-          status: 'processing',
-        } as any).select().single()
+    const started = new Date().toISOString()
+    const admin = createAdminClient()
+    const fields = { status: 'processing', pages_count: pdfData.numPages, processing_started_at: started }
+    const claim = retryDocumentId
+      ? admin.from('documents').update(fields).eq('id', retryDocumentId).eq('user_id', user.id).eq('file_path', filePath)
+      : null
+    const record = claim
+      ? await (previousStart ? claim.eq('status', 'processing').eq('processing_started_at', previousStart)
+        : claim.eq('status', 'failed')).select('id').maybeSingle()
+      : await admin.from('documents').insert({
+          ...fields, ...(uploadId ? { id: uploadId } : {}), user_id: user.id,
+          file_name: fileName, file_path: filePath, file_size: buffer.byteLength,
+        }).select('id').single()
     const { data: document, error: docError } = record
-
-    if (docError || !document) {
-      console.error('Document creation error:', docError)
-      return NextResponse.json({ error: 'Failed to create document record' }, { status: 500 })
+    if (docError?.code === '23505' || (!docError && !document)) {
+      return NextResponse.json({ code: 'processing_conflict', documentId: id }, { status: 409 })
     }
-
-    if (retryDocumentId) {
-      const { error: staleSummaryError } = await supabase.from('summaries').delete().eq('document_id', document.id)
-      if (staleSummaryError) {
-        await supabase.from('documents').update({ status: 'failed' } as any).eq('id', document.id)
-        return NextResponse.json({ error: 'Could not reset previous analysis', documentId: document.id }, { status: 500 })
-      }
-    }
+    if (docError || !document) return NextResponse.json({ code: 'service_unavailable' }, { status: 503 })
 
     let failureCode = 'ai_unavailable'
-    // Process document with AI
     try {
       const sourceText = prepared.text
-
       const { digest, easyReading, tokensUsed } = await generateStudySheet(sourceText, language)
-
       failureCode = 'save_failed'
-      const { error: summaryError } = await supabase.from('summaries').insert({
-        document_id: document.id,
-        summary: digest.summary,
-        key_clauses: digest.keyClauses,
-        risks: digest.risks,
-        questions: digest.questions,
-        actions: digest.actions,
-        easy_reading: easyReading,
-        source_text: sourceText,
-        tokens_used: tokensUsed,
-      } as any)
-      if (summaryError) throw summaryError
-
-      failureCode = 'usage_charge_failed'
-      const charge = await deductPages(supabase, user.id, pdfData.numPages, true)
-      if (!charge.success) {
-        failureCode = charge.code || failureCode
-        throw new Error(charge.error)
+      const { data: result, error } = await admin.rpc('finish_study_import', {
+        p_user: user.id, p_document: document.id, p_started: started,
+        p_sheet: { ...digest, easyReading, sourceText, tokensUsed },
+      })
+      if (error) throw error
+      if (result !== 'completed') {
+        failureCode = result || failureCode
+        throw new Error(failureCode)
       }
-
-      await supabase
-        .from('documents')
-        .update({
-          status: 'completed',
-          document_type: digest.documentType,
-        } as any)
-        .eq('id', document.id)
-
     } catch (aiError) {
       const cause = aiError as { code?: string; status?: number }
       console.error('Document analysis failed', { stage: failureCode, code: cause?.code, status: cause?.status })
 
-      await supabase
-        .from('documents')
-        .update({ status: 'failed' } as any)
-        .eq('id', document.id)
+      await admin.from('documents').update({ status: 'failed', processing_started_at: null })
+        .eq('id', document.id).eq('user_id', user.id).eq('status', 'processing').eq('processing_started_at', started)
 
       return NextResponse.json({
         error: 'Document analysis failed',

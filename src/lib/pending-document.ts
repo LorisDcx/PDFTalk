@@ -31,13 +31,36 @@ async function withStore<T>(
 }
 
 export function savePendingDocument(file: File) {
-  return withStore('readwrite', store => store.put(file, FILE_KEY))
+  return withStore('readwrite', store => store.put(file, FILE_KEY)).then(key => {
+    try { localStorage.removeItem('cramdesk-pending-owner') } catch {}
+    return key
+  })
 }
 
 export function loadPendingDocument(): Promise<File | undefined> {
   return withStore('readonly', store => store.get(FILE_KEY))
 }
 
+// sessionStorage is tab-specific. Only offer a deferred import on this browser
+// to the same newly registered account, and still wait for manual confirmation.
+export function rememberPendingOwner(userId: string) {
+  try {
+    localStorage.setItem('cramdesk-pending-owner', JSON.stringify({ userId, expires: Date.now() + 86400000 }))
+  } catch {}
+}
+
+export function hasPendingUpload(userId: string) {
+  try {
+    const saved = localStorage.getItem('cramdesk-pending-owner')
+    if (saved) {
+      const owner = JSON.parse(saved)
+      return owner.userId === userId && owner.expires > Date.now()
+    }
+  } catch {}
+  try { return sessionStorage.getItem('processPendingDocument') === 'true' } catch { return false }
+}
+
 export function clearPendingDocument() {
+  try { localStorage.removeItem('cramdesk-pending-owner') } catch {}
   return withStore('readwrite', store => store.delete(FILE_KEY))
 }

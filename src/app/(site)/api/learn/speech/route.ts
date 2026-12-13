@@ -22,7 +22,9 @@ export async function POST(request: NextRequest) {
     const access = await checkLearningAccess(learningCost.speech)
     if (access.response) return access.response
     const { text, voice, language } = parsed.data
+    if (request.signal.aborted) return NextResponse.json({ code: 'cancelled' }, { status: 499 })
     const buffer = await speakLesson(text, voice, studyLanguageNames[language], request.signal)
+    if (request.signal.aborted) return NextResponse.json({ code: 'cancelled' }, { status: 499 })
     if (!buffer.byteLength) throw new Error('Empty audio')
     console.info('learning_usage', { userId: access.user.id, action: 'speech', model: speechModel, characters: text.length, audioBytes: buffer.byteLength, quotaPages: learningCost.speech })
     const failure = await chargeLearningGeneration(access)
