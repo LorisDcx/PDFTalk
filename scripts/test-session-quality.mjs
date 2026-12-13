@@ -8,6 +8,18 @@ import { quizDraftKey, resumeQuiz } from '../src/lib/quiz-resume.ts'
 import { signupEvent } from '../src/lib/signup-attribution.ts'
 import { importStudyDocument } from '../src/lib/document-import.ts'
 
+import { documentTitle, stepTitle } from '../src/lib/learning-presentation.ts'
+import { courseHref, courseKey } from '../src/lib/learning-history.ts'
+
+const pdfId = '55555555-5555-4555-8555-555555555555'
+const sessionId = '66666666-6666-4666-8666-666666666666'
+assert.equal(documentTitle('chap2022_01_Generalites_Fonctions_WEB.PDF'), 'chap2022 01 Generalites Fonctions WEB')
+assert.equal(documentTitle('Analyse 2.1.pdf'), 'Analyse 2.1')
+assert.equal(stepTitle('1. La structure de l’atome'), 'La structure de l’atome')
+assert.equal(stepTitle('2,5 et les décimaux'), '2,5 et les décimaux')
+assert.equal(courseHref({ key: courseKey('me', null, 'fr'), documentId: null }), '/apprendre?resume=original')
+assert.equal(courseHref({ key: courseKey('me', pdfId, 'fr') + ':' + sessionId, documentId: pdfId }), '/apprendre?resume=' + sessionId + '&document=' + pdfId)
+
 const profile = learningProfileSchema.parse({ level: 'beginner', curriculum: frenchMathCourse, topic: 'Les fonctions affines', goal: 'Lire une pente', knowledge: '', purpose: 'practice' })
 assert.match(teachingAnchor(profile), /slope/)
 assert.equal(teachingAnchor({ ...profile, curriculum: 'Québec, secondaire' }), undefined)

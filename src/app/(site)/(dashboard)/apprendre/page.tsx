@@ -3,12 +3,15 @@
 import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ImportDocumentButton } from '@/components/document-import'
-import { Loader2 } from 'lucide-react'
+import Link from 'next/link'
+import { PdfSplit, usePdfPanel, type PdfSource } from '@/components/pdf-panel'
+import { documentTitle } from '@/lib/learning-presentation'
+import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useAuth } from '@/components/auth-provider'
 import { LearningLibrary } from '@/components/learning-library'
 import { LearningWorkspace } from '@/components/learning-workspace'
 import { useLanguage } from '@/lib/i18n'
-import { courseKey } from '@/lib/learning-history'
+import { courseKey, listCourses } from '@/lib/learning-history'
 import { learningCopy } from '@/lib/learning-copy'
 import { createClient } from '@/lib/supabase/client'
 
@@ -19,22 +22,27 @@ function LearnContent() {
   const router = useRouter()
   const query = useSearchParams()
   const requestedDocument = query.get('document')
-  const [documents, setDocuments] = useState<{ id: string; file_name: string }[]>([])
+  const [findingCourse, setFindingCourse] = useState(!requestedDocument && !query.has('new') && !query.has('resume') && !query.has('library'))
+  const [documents, setDocuments] = useState<PdfSource[]>([])
   const [loadingDocuments, setLoadingDocuments] = useState(true)
   const [documentsError, setDocumentsError] = useState(false)
   const [sourceMode, setSourceMode] = useState<'topic' | 'pdf'>(requestedDocument ? 'pdf' : 'topic')
   const [selectedDocument, setSelectedDocument] = useState(requestedDocument || '')
-  const [startingNew, setStartingNew] = useState(false)
+  const [startingNew, setStartingNew] = useState(query.get('new') === '1')
   const [showLibrary, setShowLibrary] = useState(query.get('library') === '1')
   const [resumeKey, setResumeKey] = useState(query.get('resume') || undefined)
   const [course, setCourse] = useState<{ revision: number; key: string; documentId: string | null } | null>(null)
   const [supabase] = useState(() => createClient())
+  const document = sourceMode === 'pdf' ? documents.find(item => item.id === selectedDocument) : undefined
+  const panel = usePdfPanel(document || null)
+  const fr = language === 'fr'
+  const fromDocument = !!document && !!requestedDocument && selectedDocument === requestedDocument && !startingNew
 
   const loadDocuments = useCallback(async (signal?: AbortSignal) => {
     if (!user) return
     setLoadingDocuments(true)
     setDocumentsError(false)
-    let request = supabase.from('documents').select('id, file_name').eq('user_id', user.id).eq('status', 'completed').order('created_at', { ascending: false })
+    let request = supabase.from('documents').select('id, file_name, pages_count, file_path').eq('user_id', user.id).eq('status', 'completed').order('created_at', { ascending: false })
     if (signal) request = request.abortSignal(signal)
     try {
       const { data, error } = await request
@@ -53,10 +61,26 @@ function LearnContent() {
     return () => controller.abort()
   }, [loadDocuments])
 
-  if (isLoading || !user) return <div role="status" className="flex min-h-[60vh] items-center justify-center gap-2"><Loader2 className="size-6 animate-spin" /><span suppressHydrationWarning>{copy.loading}</span></div>
+  // The Learn tab and Today should lead to the same unfinished lesson, whatever its source.
+  useEffect(() => {
+    if (!findingCourse || !user) return
+    const timer = window.setTimeout(() => {
+      try {
+        const last = listCourses(localStorage, user.id, language).courses.find(item => item.session.completed.length < item.session.plan.steps.length)
+        if (last) {
+          setCourse({ revision: 1, key: last.key, documentId: last.documentId })
+          setSourceMode(last.documentId ? 'pdf' : 'topic')
+          setSelectedDocument(last.documentId || '')
+        } else setStartingNew(true)
+      } catch { setStartingNew(true) }
+      setFindingCourse(false)
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [findingCourse, user, language])
+
+  if (isLoading || !user || findingCourse) return <div role="status" className="flex min-h-[60vh] items-center justify-center gap-2"><Loader2 className="size-6 animate-spin" /><span suppressHydrationWarning>{copy.loading}</span></div>
   const baseKey = courseKey(user.id, requestedDocument, language)
   const resume = resumeKey === 'original' ? baseKey : resumeKey && /^[a-f0-9-]{36}$/i.test(resumeKey) ? baseKey + ':' + resumeKey : undefined
-  const document = documents.find(item => item.id === selectedDocument)
   const library = <LearningLibrary userId={user.id} initiallyOpen={showLibrary} onDismiss={() => setShowLibrary(false)} onSelect={item => {
           setShowLibrary(false)
           setStartingNew(false)
@@ -66,14 +90,16 @@ function LearnContent() {
           window.scrollTo({ top: 0 })
         }} />
   const setup = <div className="space-y-5">
+      {fromDocument && <Link className="cd-link max-w-full" href={`/documents/${document.id}`}><ArrowLeft /><span className="truncate">{fr ? 'Fiche' : 'Notes'} · {documentTitle(document.file_name)}</span></Link>}
       <header className="cd-learn-heading flex flex-wrap items-center justify-between gap-3">
-        <h1 className="cd-title">{language === 'fr' ? 'Apprendre' : 'Learn'}</h1>
+        <h1 className="cd-title">{fromDocument ? (fr ? 'Parcours guidé' : 'Guided course') : fr ? 'Apprendre' : 'Learn'}</h1>
         {library}
-        <p className="w-full leading-6 text-[var(--cd-muted)]">{sourceMode === 'pdf'
-          ? (language === 'fr' ? 'Choisis un PDF pour créer ton parcours.' : 'Choose a PDF to build your course.')
-          : (language === 'fr' ? 'Choisis un sujet et un objectif pour construire ton programme de leçons.' : 'Choose a topic and a goal to build your lesson plan.')}</p>
+        <p className="w-full leading-6 text-[var(--cd-muted)]">{document
+          ? (fr ? 'Choisis comment travailler ce PDF. Tu verras le plan avant de commencer la première leçon.' : 'Choose how to study this PDF. Review the plan before starting the first lesson.')
+          : sourceMode === 'pdf' ? (fr ? 'Choisis le PDF qui servira de base à tes leçons.' : 'Choose the PDF to base your lessons on.')
+          : (fr ? 'Indique ce que tu veux savoir faire. Tu avanceras leçon par leçon, avec des exercices corrigés.' : 'Choose what you want to achieve. Work through lessons and get feedback on each exercise.')}</p>
       </header>
-      <section className="cd-learn-source space-y-4" aria-label={copy.source}>
+      {!fromDocument && <section className="cd-learn-source space-y-4" aria-label={copy.source}>
         <fieldset className="flex w-fit max-w-full gap-1 rounded-2xl bg-[#eee6df] p-1">
           <legend className="sr-only">{copy.source}</legend>
           {(['topic', 'pdf'] as const).map(mode => <label key={mode} className={`relative flex min-h-11 cursor-pointer items-center justify-center rounded-xl px-4 py-2 text-center text-sm font-semibold focus-within:ring-2 focus-within:ring-[var(--cd-brand)] ${sourceMode === mode ? 'bg-white shadow-sm' : 'text-[var(--cd-muted)]'}`}>
@@ -86,13 +112,13 @@ function LearnContent() {
           {!loadingDocuments && !documentsError && requestedDocument && selectedDocument === requestedDocument && !document && <p role="alert" className="text-base text-red-900">{copy.unavailable}</p>}
           <ImportDocumentButton variant="outline" className="cd-outline">{copy.upload}</ImportDocumentButton>
         </>}
-      </section>
+      </section>}
     </div>
-  return <div className="cd-page cd-learn">
+  return <PdfSplit panel={panel}><div className="cd-page cd-learn">
     {sourceMode === 'topic' || course?.documentId || (document && !documentsError && !loadingDocuments)
-      ? <LearningWorkspace key={`${user.id}:${sourceMode === 'pdf' ? selectedDocument : 'topic'}:${language}:${course?.revision || 0}`} selectedKey={course?.key || resume} setup={setup} library={library} startNew={startingNew} onNew={() => { setStartingNew(true); window.history.replaceState(null, '', selectedDocument ? `/apprendre?document=${selectedDocument}` : '/apprendre') }} onResume={() => setStartingNew(false)} userId={user.id} documentId={sourceMode === 'pdf' ? selectedDocument : null} documentName={sourceMode === 'pdf' ? document?.file_name : undefined} />
+      ? <LearningWorkspace key={`${user.id}:${sourceMode === 'pdf' ? selectedDocument : 'topic'}:${language}:${course?.revision || 0}`} selectedKey={course?.key || resume} setup={setup} library={library} startNew={startingNew} onNew={() => { setStartingNew(true); window.history.replaceState(null, '', document ? `/apprendre?new=1&document=${document.id}` : '/apprendre?new=1') }} onResume={() => setStartingNew(false)} userId={user.id} documentId={sourceMode === 'pdf' ? selectedDocument : null} documentName={document?.file_name} onOpenSource={document ? panel.openPdf : undefined} pdfToggle={document && panel.toggle} />
       : setup}
-  </div>
+  </div></PdfSplit>
 }
 
 export default function LearnPage() {

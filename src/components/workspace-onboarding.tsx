@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { BookOpenText, FileText, ListChecks, Volume2, Loader2 } from 'lucide-react'
+import { BookOpenText, FileText, ListChecks, Loader2 } from 'lucide-react'
 import { useAuth } from '@/components/auth-provider'
 import { useLanguage } from '@/lib/i18n'
 import { createClient } from '@/lib/supabase/client'
@@ -13,18 +13,18 @@ const copy = {
   fr: {
     help: 'Comment utiliser CramDesk ?', welcome: 'Bienvenue dans ton espace', intro: 'Trois étapes pour passer d’un sujet à une vraie compréhension.',
     steps: [
-      { title: 'Choisis ce que tu veux apprendre', body: 'Importe un PDF depuis le tableau de bord, ou ouvre Apprendre pour partir d’un sujet libre. Si ton PDF est prêt, ouvre sa fiche puis l’onglet Leçons.', icon: FileText },
-      { title: 'Construis un cours à ton niveau', body: 'Dans Apprendre, indique ton thème, ton niveau et ton objectif. L’IA prépare un programme. Ouvre la première étape, lis la leçon puis réponds aux questions : le tuteur te corrige et adapte la suite.', icon: ListChecks },
-      { title: 'Écoute et pose tes questions', body: 'Lis la leçon à voix haute, écoute son résumé ou dicte une question au tuteur. Vérifie le texte avant de l’envoyer. Tu peux ensuite écouter sa réponse. Le coût en quota est affiché avant chaque génération.', icon: Volume2 },
+      { title: 'Retrouve ta séance', body: 'Sur Aujourd’hui, reprends la leçon ou le quiz en cours. Pour changer de sujet, importe un PDF ou crée un parcours.', icon: BookOpenText },
+      { title: 'Révise un document', body: 'Ouvre un PDF dans Documents. Lis sa fiche, interroge le professeur ou teste-toi avec un quiz et des flashcards. Sur mobile, ouvre le menu de la fiche pour changer d’activité.', icon: FileText },
+      { title: 'Apprends pas à pas', body: 'Dans Apprendre, pars d’un sujet ou choisis un PDF. Depuis une fiche, Parcours guidé sélectionne déjà ton PDF. Suis les leçons et retrouve ta progression dans Mes parcours.', icon: ListChecks },
     ],
     next: 'Suivant', back: 'Précédent', skip: 'Passer le tutoriel', start: 'Commencer à apprendre', close: 'Fermer le tutoriel', progress: 'Étape', saving: 'Enregistrement…', error: 'Impossible d’enregistrer la fin du tutoriel sur ton compte. Réessaie ou continue dans ce navigateur.', local: 'Continuer dans ce navigateur',
   },
   en: {
     help: 'How do I use CramDesk?', welcome: 'Welcome to your workspace', intro: 'Three steps to turn a topic into real understanding.',
     steps: [
-      { title: 'Choose what you want to learn', body: 'Upload a PDF from the dashboard, or open Learn to start from a topic. If your PDF is ready, open its notes and choose Lessons.', icon: FileText },
-      { title: 'Build a course at your level', body: 'In Learn, enter your topic, level and goal. AI prepares a programme. Open the first step, read the lesson and answer its questions: your tutor checks your answers and adapts the next steps.', icon: ListChecks },
-      { title: 'Listen and ask questions', body: 'Listen to the lesson, hear a short summary or dictate a question to your tutor. Check the text before sending it, then listen to the answer. The quota cost is shown before each generation.', icon: Volume2 },
+      { title: 'Pick up where you left off', body: 'Today takes you back to your current lesson or quiz. To switch topics, upload a PDF or start another course.', icon: BookOpenText },
+      { title: 'Study a document', body: 'Open a PDF in Documents. Read the notes, ask your tutor a question or practise with a quiz and flashcards. On mobile, open the study notes menu to switch activities.', icon: FileText },
+      { title: 'Learn step by step', body: 'Start with a topic or a PDF in Learn. Guided course in your notes opens Learn with the PDF selected. Follow the lessons and find your progress in My courses.', icon: ListChecks },
     ],
     next: 'Next', back: 'Back', skip: 'Skip tutorial', start: 'Start learning', close: 'Close tutorial', progress: 'Step', saving: 'Saving…', error: 'Could not save tutorial completion to your account. Try again or continue in this browser.', local: 'Continue in this browser',
   },

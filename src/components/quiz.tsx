@@ -153,6 +153,14 @@ export function Quiz({ documentId, flashcards: storedCards = [], cardState, onVi
           setWrongQuestions(saved.wrongQuestions)
           setScore(saved.score)
           setElapsed(saved.elapsed)
+          // A dashboard continuation may open a valid draft, never generate a replacement.
+          const url = new URL(window.location.href)
+          if (url.searchParams.get('view') === 'quiz' && url.searchParams.get('resume') === '1') {
+            setStartTime(Date.now())
+            setIsQuizActive(true)
+            url.searchParams.delete('resume')
+            window.history.replaceState(null, '', url)
+          }
         }
       } catch { setSaveError(true) }
       setRestored(true)

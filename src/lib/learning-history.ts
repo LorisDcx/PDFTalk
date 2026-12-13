@@ -26,3 +26,9 @@ export function listCourses(storage: Storage, userId: string, language: string) 
   courses.sort((a, b) => b.updated - a.updated)
   return { courses, failed }
 }
+
+export function courseHref(course: SavedCourse) {
+  const params = new URLSearchParams({ resume: course.key.split(':')[4] || 'original' })
+  if (course.documentId) params.set('document', course.documentId)
+  return '/apprendre?' + params
+}

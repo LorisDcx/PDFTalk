@@ -29,3 +29,13 @@ export function numberedAnswers(answers: string[]) {
   if (answers.length === 1) return answers[0].trim()
   return answers.map((value, i) => `${i + 1}. ${value.trim()}`).join('\n\n')
 }
+
+// Preserve identifiers and the original file on disk. Only soften separators in display names.
+export function documentTitle(filename: string) {
+  const name = filename.trim().replace(/\.pdf$/i, '')
+  return name.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim() || filename
+}
+
+export function stepTitle(title: string) {
+  return title.replace(/^\s*(?:étape\s+|step\s+)?\d+\s*[.):\-–]\s+/i, '')
+}

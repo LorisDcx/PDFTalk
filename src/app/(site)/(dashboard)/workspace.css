@@ -108,29 +108,10 @@
 
 /* These breakpoints follow the reading pane as the PDF divider moves. */
 .cd-studio { container-type: inline-size; }
-.cd-tabs { display: flex; gap: 12px; border-bottom: 1px solid var(--cd-line); }
-.cd-tabs button {
-  position: relative; display: flex; gap: 8px; align-items: center; justify-content: center;
-  font-size: .9375rem; color: var(--cd-muted); font-weight: 600; min-height: 60px; padding-inline: 16px;
-}
-.cd-tabs button:hover, .cd-tabs button[aria-current] { color: var(--cd-brand-hover); }
-.cd-tabs button[aria-current]::after {
-  content: ''; position: absolute; inset: auto 0 -1px; border-radius: 2px; height: 3px; background: var(--cd-brand);
-}
-.cd-course-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 24px; padding-top: 24px; }
-.cd-course-grid > * { min-width: 0; overflow-wrap: anywhere; }
 .cd-tool { width: min(100%, 680px); margin-inline: auto; }
 .cd-quiz-box { background: var(--cd-wash); border: 1px solid #efd6c0; padding: 28px 28px 16px; border-radius: var(--cd-radius-panel); }
 .cd-quiz-box .cd-meta { color: #674d40; font-size: 1rem; }
-.cd-course-grid[data-sheet=true] .cd-practice { display: flex; flex-direction: column; width: 100%; }
-@container (min-width: 880px) {
-  .cd-course-grid[data-sheet=true] { grid-template-columns: minmax(0, 1fr) clamp(304px, 30%, 368px); }
-  .cd-course-grid[data-sheet=true] .cd-practice { position: sticky; top: 88px; }
-}
 @container (max-width: 650px) {
-  .cd-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; }
-  .cd-tabs button { font-size: .8125rem; flex-direction: column; padding: 12px 0; gap: 4px; }
-  .cd-course-grid { padding-top: 16px; gap: 16px; }
   .cd-quiz-box { padding: 20px 20px 12px; }
 }
 .learning-workspace { container-type: inline-size; }
@@ -322,13 +303,132 @@
   .cd-tutor-trigger.cd-action { padding-inline: 14px; }
 }
 
-.cd-resume-row {
-  display:flex; align-items:center; justify-content:space-between; gap:16px; margin-block:0 20px;
-  padding:16px 20px; border:1px solid var(--cd-line); background:var(--cd-surface);
-  border-radius:var(--cd-radius-panel); color:var(--cd-ink);
+/* Today has one continuation and two quiet starting points. */
+.cd-today { max-width: 1184px; }
+.cd-today .cd-feature { min-height: 272px; }
+.cd-today .cd-cover-link { border:0; }
+.cd-today .cd-cover { width:36px; }
+.cd-position { display:flex; gap:5px; width:min(216px,100%); margin-top:16px; }
+.cd-position span { height:4px; background:#e9ceb8; border-radius:4px; flex:1; }
+.cd-position [data-current] { background:var(--cd-brand); }
+.cd-launch {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px;
+  background:var(--cd-line); margin-top:20px; border:1px solid var(--cd-line);
+  border-radius:var(--cd-radius-panel); overflow:clip;
 }
-.cd-resume-row:hover { border-color:var(--cd-brand); }
-@media (max-width:480px) {
-  .cd-resume-row { padding:16px; gap:12px; }
-  .cd-resume-row .cd-meta { font-size:.875rem; }
+.cd-launch .cd-start {
+  display:flex; align-items:center; justify-content:flex-start; gap:16px;
+  white-space:normal; padding:20px 24px; height:auto; border-radius:0; background:white;
+  color:var(--cd-ink); text-align:start; line-height:1.45; font-size:1rem;
+}
+.cd-start > span { display:grid; gap:3px; }
+.cd-start strong { font-weight:600; }
+.cd-start span span { color:var(--cd-muted); font-weight:400; font-size:.9375rem; }
+.cd-launch .cd-start > svg { width:24px; height:24px; margin:0; color:var(--cd-brand-hover); flex:none; }
+.cd-launch .cd-start:hover { background:#fff8f1; }
+.cd-launch .cd-start:focus-visible { outline:2px solid var(--cd-brand); outline-offset:-4px; }
+@media (max-width:639px) {
+  .cd-launch { grid-template-columns:minmax(0,1fr); margin-top:16px; }
+  .cd-launch .cd-start { padding:16px; gap:12px; }
+  .cd-today .cd-feature { min-height:0; }
+  .cd-today .cd-feature .cd-art { width:98px; }
+}
+
+/* The same reading geometry as a lesson. The width is the usable page beside the PDF. */
+.cd-document-heading, .cd-studio { margin-inline:auto; max-width:1800px; padding-inline:clamp(16px,2vw,32px); }
+.student-document-shell { background:var(--cd-paper); color:var(--cd-ink); }
+.cd-document-heading { padding-block:12px 24px; }
+.cd-document-title { display:flex; align-items:center; gap:16px; margin-top:8px; }
+.cd-document-title .cd-cover { width:36px; }
+.cd-document-title h1 {
+  font:500 clamp(1.875rem,2.7vw,2.6rem)/1.13 var(--cd-serif); letter-spacing:-.03em;
+  min-width:0; overflow-wrap:anywhere; flex:1;
+}
+.cd-pdf-toggle { flex:none; }
+.cd-source-return { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.cd-studio { padding-bottom:64px; }
+.cd-desk { display:grid; align-items:start; gap:20px; grid-template-columns:minmax(0,1fr); }
+.cd-desk > * { min-width:0; overflow-wrap:anywhere; }
+.cd-desk [hidden] { display:none; }
+.cd-rail-compact { display:flex; gap:8px; }
+.cd-rail-compact button { padding:10px 12px; }
+.cd-rail-compact button:first-child { flex:1; justify-content:flex-start; }
+.cd-rail-compact button:first-child svg:last-child { margin-inline-start:auto; }
+.cd-rail-compact button[aria-pressed=true] { color:var(--cd-brand-hover); background:var(--cd-wash); }
+.cd-rail-items { display:none; }
+.cd-rail-items[data-open=true] { display:block; }
+.cd-rail h2 { margin:20px 12px 8px; font-size:.8125rem; font-weight:600; color:var(--cd-muted); }
+.cd-rail h2:not(:first-child) { padding-top:20px; border-top:1px solid var(--cd-line); }
+.cd-rail-item {
+  display:flex; align-items:center; width:100%; min-height:48px; padding:12px;
+  gap:12px; border-radius:var(--cd-radius-control); font-weight:550; font-size:.9375rem; text-align:start;
+}
+.cd-rail-item svg { width:19px; height:19px; flex:none; }
+.cd-rail-item:hover { background:var(--cd-surface); }
+.cd-rail-item[aria-current] { background:var(--cd-wash); color:var(--cd-brand-hover); font-weight:650; }
+.cd-rail-item small { display:block; margin-top:4px; font-weight:400; font-size:.875rem; color:var(--cd-muted); }
+.cd-guided { align-items:flex-start; }
+.cd-guided svg { margin-top:2px; }
+.cd-reading { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.cd-reading-sheet { padding:clamp(20px,3cqw,36px); }
+.cd-reading-sheet > * { max-width:74ch; margin-inline:auto; }
+.cd-reading-sheet .cd-heading { line-height:1.35; font-family:inherit; font-size:1.375rem; font-weight:600; letter-spacing:-.025em; }
+.cd-notes-end { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-start; column-gap:16px; border-top:1px solid var(--cd-line); margin-top:24px; padding-top:12px; }
+.cd-notes-end > a { display:none; }
+.cd-reading-extras details + details { border-top:1px solid var(--cd-line); }
+.cd-reading-extras .cd-fold > span { display:inline-flex; align-items:center; gap:12px; }
+.cd-reading-extras .cd-fold svg { width:18px; height:18px; flex:none; color:var(--cd-muted); }
+.cd-reading-sheet .font-editorial { text-wrap:pretty; font-size:clamp(1.25rem,2cqw,1.55rem); }
+.cd-fold { min-height:64px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:12px; font-weight:600; list-style:none; padding:16px 32px; }
+.cd-reading summary::-webkit-details-marker { display:none; }
+.cd-pdf-chat {
+  display:flex; flex-direction:column; height:clamp(406px,calc(100dvh - 248px),660px);
+  overflow:hidden; color:var(--cd-ink);
+}
+.cd-pdf-chat header { display:flex; align-items:center; gap:10px; padding:20px; border-bottom:1px solid var(--cd-line); }
+.cd-pdf-chat header h2 { font-size:1.125rem; font-weight:600; letter-spacing:-.025em; }
+.cd-pdf-messages { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:20px 16px; line-height:1.6; }
+.cd-pdf-messages > * + * { margin-top:16px; }
+.cd-pdf-prompts { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin-top:20px; }
+.cd-pdf-prompts button { text-align:start; min-height:44px; padding:12px 16px; color:var(--cd-brand-hover); background:var(--cd-paper); border:1px solid var(--cd-line); border-radius:var(--cd-radius-control); }
+.cd-pdf-prompts button:hover { border-color:var(--cd-brand); }
+@container (max-width:819px) {
+  .cd-desk { gap:16px; }
+  .cd-notes-end > a { display:inline-flex; }
+  .cd-notes-end > button { display:none; }
+  .cd-desk:not([data-view=chat]) .cd-doc-tutor, .cd-desk[data-view=chat] .cd-reading { display:none; }
+  .cd-reading details summary { padding-inline:20px; }
+}
+@container (min-width:820px) {
+  .cd-desk { grid-template-columns:minmax(0,1fr) clamp(300px,32cqw,388px); }
+  .cd-rail { grid-column:1 / -1; }
+  .cd-rail-compact { display:none; }
+  .cd-rail-items, .cd-rail-items[data-open=true] { display:flex; flex-wrap:wrap; gap:8px; }
+  .cd-rail h2, .cd-guided small { display:none; }
+  .cd-rail-item { width:auto; align-items:center; }
+  .cd-doc-tutor { position:sticky; top:88px; }
+}
+@container (min-width:1100px) {
+  .cd-desk { grid-template-columns:clamp(210px,17cqw,280px) minmax(0,1fr) clamp(324px,26cqw,416px); }
+  .cd-rail { grid-column:auto; position:sticky; top:88px; max-height:calc(100dvh - 108px); overflow-y:auto; }
+  .cd-rail-items, .cd-rail-items[data-open=true], .cd-rail h2, .cd-guided small { display:block; }
+  .cd-rail h2:first-child { margin-top:12px; }
+  .cd-rail-item { width:100%; }
+  .cd-guided { align-items:flex-start; }
+}
+@media (max-width:639px) {
+  .cd-document-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px 4px; padding-block:12px 16px; }
+  .cd-document-title { display:contents; }
+  .cd-document-title .cd-cover, .cd-document-heading > div:first-child > :is(span,svg) { display:none; }
+  .cd-document-heading > div:first-child { gap:0; }
+  .cd-document-heading > div:first-child a { min-width:0; overflow-wrap:anywhere; }
+  .cd-document-title h1 { grid-column:1 / -1; grid-row:2; font-size:1.65rem; }
+  .cd-pdf-toggle { padding:8px 12px; font-size:.875rem; }
+  .cd-document-title .cd-pdf-toggle { grid-column:2; grid-row:1; max-width:42vw; }
+  .cd-pdf-chat { height:clamp(360px,calc(100dvh - 260px),660px); }
+}
+@container (max-width:420px) {
+  .cd-rail-compact button { font-size:.875rem; padding:10px 8px; gap:6px; }
+  .cd-reading-sheet { padding:16px; }
+  .cd-notes-end { justify-content:flex-start; }
 }

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Copy, FileText, Loader2, RotateCcw } from 'lucide-react'
+import { ArrowUp, Copy, GraduationCap, Loader2, RotateCcw } from 'lucide-react'
 import Link from 'next/link'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -14,16 +14,15 @@ type Message = { id: string; role: 'user' | 'assistant'; content: string; source
 
 interface PDFChatProps {
   documentId: string
-  documentContent: string
-  documentName: string
+  questions: string[]
   onOpenSource?: (page?: number) => void
 }
 
-export function PDFChat({ documentId, documentContent, documentName, onOpenSource }: PDFChatProps) {
+export function PDFChat({ documentId, questions, onOpenSource }: PDFChatProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  const [suggestions, setSuggestions] = useState<string[]>([])
+
   const [failedQuestion, setFailedQuestion] = useState<string | null>(null)
   const [failedCode, setFailedCode] = useState<string | null>(null)
   const [accessBlocked, setAccessBlocked] = useState(false)
@@ -41,29 +40,14 @@ export function PDFChat({ documentId, documentContent, documentName, onOpenSourc
     }
   }
 
-  useEffect(() => {
-    const controller = new AbortController()
-    queueMicrotask(() => { if (!controller.signal.aborted) setSuggestions([]) })
-    if (!documentContent) return () => controller.abort()
-    fetch('/api/chat/suggestions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ documentId, language }),
-      signal: controller.signal,
-    }).then(async response => {
-      if (!response.ok) return
-      const data = await response.json()
-      if (!controller.signal.aborted && Array.isArray(data.suggestions)) {
-        setSuggestions(data.suggestions.filter((item: unknown) => typeof item === 'string').slice(0, 3))
-      }
-    }).catch(error => {
-      if (!controller.signal.aborted) console.error('Suggestion error:', error)
-    })
-    return () => controller.abort()
-  }, [documentContent, documentId, language])
+  const fr = language === 'fr'
+  // Reuse the questions already saved with the notes. Reading never starts an AI request.
+  const suggestions = [...new Set(questions)].filter(question => question.trim() && question.length <= 145).slice(0, 2)
+  if (!suggestions.length) suggestions.push(fr ? 'Peux-tu expliquer l’idée principale avec un exemple ?' : 'Can you explain the main idea with an example?')
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    const thread = messagesEndRef.current?.parentElement
+    if (thread) thread.scrollTop = thread.scrollHeight
   }, [messages, isLoading])
 
   useEffect(() => {
@@ -118,12 +102,17 @@ export function PDFChat({ documentId, documentContent, documentName, onOpenSourc
     }
   }
 
-  return <section className="flex h-[min(650px,calc(100vh-230px))] min-h-[430px] flex-col overflow-hidden rounded-2xl border border-[#e8dedb] bg-white" aria-label={t('chatTitle')}>
-    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-6 sm:px-8" aria-live="polite">
-      {messages.length === 0 && <div className="mx-auto flex h-full max-w-md flex-col items-center justify-center text-center">
-        <span className="mb-5 flex size-12 items-center justify-center rounded-xl bg-[#f9e9df] text-[#ae4731]"><FileText className="size-6" /></span>
-        <h3 className="font-editorial text-2xl text-[#33252b]">{t('chatWithPdf')}</h3>
-        <p className="mt-3 text-base leading-6 text-[#756b73]">{t('askAnyQuestion')} <strong className="font-semibold text-[#42343e]">{documentName}</strong>. {t('getInstantAnswers')}</p>
+  return <section className="cd-panel cd-pdf-chat" aria-label={t('chatTitle')}>
+    <header>
+      <GraduationCap className="size-5" aria-hidden />
+      <h2>{fr ? 'Ton professeur IA' : 'Your AI tutor'}</h2>
+    </header>
+    <div className="cd-pdf-messages" aria-live="polite">
+      {messages.length === 0 && <div>
+        <p>{fr ? 'Une notion à éclaircir ? Pose une question sur ton PDF.' : 'Anything unclear? Ask a question about this PDF.'}</p>
+        <div className="cd-pdf-prompts">
+          {suggestions.map(question => <button key={question} type="button" onClick={() => void sendMessage(question)} disabled={isLoading}>{question}</button>)}
+        </div>
       </div>}
       {messages.map(message => <div key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
         <div className={`rounded-2xl px-4 py-3 text-base leading-7 ${message.role === 'user' ? 'max-w-[90%] rounded-br-sm bg-[#b84432] text-white sm:max-w-[75%]' : 'w-full rounded-bl-sm border border-[var(--cd-line)] bg-[var(--cd-paper)] text-[var(--cd-ink)]'}`}>
@@ -151,15 +140,12 @@ export function PDFChat({ documentId, documentContent, documentName, onOpenSourc
       <div ref={messagesEndRef} />
     </div>
 
-    <div className="border-t border-[#eee5df] bg-[#fffdfa] px-4 py-4 sm:px-6">
-      {messages.length === 0 && suggestions.length > 0 && <div className="mb-3 flex flex-wrap gap-2">
-        {suggestions.map(question => <button key={question} type="button" onClick={() => void sendMessage(question)} disabled={isLoading} className="min-h-11 rounded-full border border-[#e6d8d0] bg-white px-3 py-2 text-left text-base font-medium text-[#604b50] transition hover:border-[#b84432] hover:text-[#a84431] disabled:opacity-50">{question}</button>)}
-      </div>}
+    <div className="p-4 pt-2">
       <form onSubmit={event => { event.preventDefault(); void sendMessage(input) }} className="flex items-end gap-2 rounded-xl border border-[#ded2cd] bg-white p-1.5 focus-within:border-[#b84432] focus-within:ring-2 focus-within:ring-[#b84432]/10">
-        <textarea ref={inputRef} value={input} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(input) } }} placeholder={t('askYourQuestion')} rows={1} maxLength={6000} disabled={isLoading} className="max-h-32 min-h-11 flex-1 resize-none border-0 bg-transparent px-3 py-2 text-base leading-6 text-[#352a32] outline-none placeholder:text-[#9b8d92] disabled:opacity-60" />
+        <textarea ref={inputRef} value={input} onChange={event => setInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendMessage(input) } }} placeholder={fr ? 'Pose ta question…' : t('askYourQuestion')} rows={1} maxLength={6000} disabled={isLoading} aria-label={fr ? 'Pose ta question' : t('askYourQuestion')} className="max-h-32 min-h-11 min-w-0 flex-1 resize-none border-0 bg-transparent px-3 py-2 text-base leading-6 text-[#352a32] outline-none placeholder:text-[#9b8d92] disabled:opacity-60" />
         <button type="submit" disabled={isLoading || !input.trim()} aria-label={language === 'fr' ? 'Envoyer' : 'Send'} className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-[#b84432] text-white transition hover:bg-[#963326] disabled:cursor-not-allowed disabled:bg-[#e6ded9] disabled:text-[#948b87]">{isLoading ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}</button>
       </form>
-      <p className="mt-2 px-1 text-sm leading-5 text-[#897d81]">{language === 'fr' ? 'Le PDF sert de source ; les exercices peuvent aussi utiliser les méthodes du cours. Vérifie les résultats importants.' : 'The PDF is a source; exercises may also use standard subject methods. Check important results.'}</p>
+      <p className="mt-2 text-sm leading-5 text-[var(--cd-muted)]">{fr ? 'Vérifie les réponses dans le PDF.' : 'Check answers against the PDF.'}</p>
     </div>
   </section>
 }

@@ -5,10 +5,10 @@ import Link from 'next/link'
 import { learningControls } from '@/lib/learning-controls'
 import { frenchMathCourse, curriculumSource, teachingAnchor } from '@/lib/lesson-focus'
 import { learningCost } from '@/lib/learning-cost'
-import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, Download, Loader2, MessageCircle, Plus } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, ChevronDown, Download, Loader2, MessageCircle, Plus } from 'lucide-react'
 import { Markdown } from './learning-markdown'
 import { LearningTutor } from './learning-tutor'
-import { answerFields, courseHeading, numberedAnswers } from '@/lib/learning-presentation'
+import { answerFields, courseHeading, documentTitle, numberedAnswers, stepTitle } from '@/lib/learning-presentation'
 import { Button } from '@/components/ui/button'
 import { readTutorReply, tutorStreamType, type VoiceSink } from '@/lib/tutor-stream'
 import { spokenText } from '@/lib/learning-voice'
@@ -31,10 +31,7 @@ const purposes = ['understand', 'review', 'practice'] as const
 const fieldClass = 'mt-2 block min-h-11 w-full rounded-[var(--cd-radius-control)] border border-[var(--cd-line)] bg-white px-3 py-3 text-base font-normal leading-7 text-[var(--cd-ink)]'
 const actionClass = 'min-h-11 h-auto whitespace-normal bg-[var(--cd-brand)] px-5 py-3 text-base text-white hover:bg-[var(--cd-brand-hover)]'
 
-// Saved model titles may already include their step number.
-function stepTitle(title: string) { return title.replace(/^\s*(?:étape\s+|step\s+)?\d+\s*[.):\-–]\s+/i, '') }
-
-export function LearningWorkspace({ userId, selectedKey, setup, library, startNew = false, onNew, onResume, documentId = null, documentName, onOpenSource }: { userId: string; selectedKey?: string; setup?: ReactNode; library?: ReactNode; startNew?: boolean; onNew?: () => void; onResume?: () => void; documentId?: string | null; documentName?: string; onOpenSource?: (page?: number) => void }) {
+export function LearningWorkspace({ userId, selectedKey, setup, library, startNew = false, onNew, onResume, documentId = null, documentName, pdfToggle, onOpenSource }: { userId: string; selectedKey?: string; setup?: ReactNode; library?: ReactNode; startNew?: boolean; onNew?: () => void; onResume?: () => void; documentId?: string | null; documentName?: string; pdfToggle?: ReactNode; onOpenSource?: (page?: number) => void }) {
   const { language } = useLanguage()
   const { refreshProfile } = useAuth()
   const copy = learningCopy[language === 'fr' ? 'fr' : 'en']
@@ -96,9 +93,15 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   useEffect(() => {
     if (!ready || !session || !storageKey || editing) return
     let failed = false
-    try { localStorage.setItem(storageKey, JSON.stringify({ ...session, updated: Date.now() })) } catch { failed = true }
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ ...session, updated: Date.now() }))
+      // Reload the actual course, including when selected through the library.
+      const params = new URLSearchParams({ resume: storageKey.split(':')[4] || 'original' })
+      if (documentId) params.set('document', documentId)
+      if (window.location.search !== '?' + params) window.history.replaceState(null, '', '/apprendre?' + params)
+    } catch { failed = true }
     queueMicrotask(() => setSaveFailed(failed))
-  }, [ready, session, storageKey, editing])
+  }, [ready, session, storageKey, editing, documentId])
 
   useEffect(() => {
     const root = workspaceRef.current
@@ -245,7 +248,6 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
 
   return <div ref={workspaceRef} data-active={session && !editing ? true : undefined} className="learning-workspace space-y-6 text-[var(--cd-ink)]">
     {(!session || editing) && setup}
-    {onOpenSource && (!session || editing) && <Link className="cd-outline" href="/apprendre?library=1">{controls.library}</Link>}
     {saveFailed && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-base text-red-900">{copy.saveError}</p>}
     {(!session || editing) ? <form onSubmit={event => { event.preventDefault(); void createPlan() }} className="cd-panel mx-auto max-w-5xl space-y-4 p-5 sm:p-8">
       <fieldset disabled={(!!pending || voiceBusy)} className="cd-learning-fields grid min-w-0 gap-5 disabled:opacity-70">
@@ -297,11 +299,15 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
       {error}
       <div className="flex flex-wrap gap-3"><Button type="submit" disabled={(!!pending || voiceBusy) || !canCreate} className="cd-action">{pending && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden="true" />}{pending ? copy.building : copy.create}</Button>{session && <Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => { onResume?.(); setEditing(false); setProfile(session.profile); setErrorCode(null) }}>{copy.cancel}</Button>}</div>
     </form> : <>
+      {documentId && <div className="cd-source-return">
+        <Link className="cd-link min-w-0" href={`/documents/${documentId}`}><ArrowLeft /><span className="truncate">{fr ? 'Fiche' : 'Notes'} · {documentName ? documentTitle(documentName) : 'PDF'}</span></Link>
+        {pdfToggle}
+      </div>}
       <header className="cd-plan-title">
         <div className="min-w-0">
           <p>{[session.profile.curriculum || title?.level, session.profile.purpose && formats[language][purposes.indexOf(session.profile.purpose)],
             `${session.plan.steps.length} ${fr ? 'étapes' : 'steps'}`].filter(Boolean).join(' · ')}</p>
-          {onOpenSource ? <h2>{title?.title}</h2> : <h1>{title?.title}</h1>}
+          <h1>{title?.title}</h1>
         </div>
         <div className="cd-plan-actions" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>
           {library || <Link href="/apprendre?library=1"><BookOpen aria-hidden="true" /><span>{controls.library}</span></Link>}
@@ -317,7 +323,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
           }}><Plus aria-hidden="true" /></button>
         </div>
       </header>
-      {documentId && !onOpenSource && <Link className="cd-link inline-flex max-w-full items-center gap-2" href={`/documents/${documentId}`}><BookOpen className="size-4 shrink-0" /><span className="truncate">{documentName || copy.openPdf}</span></Link>}
+
       {session.completed.length === session.plan.steps.length && <div role="status" className="rounded-xl border border-green-200 bg-green-50 p-4 text-green-900"><p className="font-semibold">{copy.done}</p><p className="mt-2 text-base leading-7">{copy.congratulations}</p></div>}
       <div data-lesson={lesson ? true : undefined} className="learning-grid grid min-w-0 items-start gap-4 lg:gap-5">
         <nav aria-label={copy.program} className="learning-program min-w-0 rounded-[var(--cd-radius-panel)] border border-[var(--cd-line)] bg-[var(--cd-paper)] p-4">

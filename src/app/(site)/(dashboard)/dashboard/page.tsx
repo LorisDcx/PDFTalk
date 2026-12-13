@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight, BookOpenText, CalendarDays, GraduationCap, Layers3, Loader2 } from 'lucide-react'
+import { ArrowRight, BookOpenText, CalendarDays, GraduationCap, Layers3, ListChecks, Loader2 } from 'lucide-react'
 import { useAuth } from '@/components/auth-provider'
 import { ImportDocumentButton } from '@/components/document-import'
-import { DocumentCard } from '@/components/document-card'
-import { listCourses } from '@/lib/learning-history'
-import { courseHeading } from '@/lib/learning-presentation'
+import { getPageBalance } from '@/lib/page-balance'
+import { courseHref, listCourses } from '@/lib/learning-history'
+import { courseHeading, documentTitle, stepTitle } from '@/lib/learning-presentation'
 import { quizDraftKey, resumeQuiz } from '@/lib/quiz-resume'
-import { StudyArt } from '@/components/study-art'
+import { CourseCover, StudyArt } from '@/components/study-art'
 import { UsageCard } from '@/components/usage-card'
 import { WorkspaceTutorialButton } from '@/components/workspace-onboarding'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -20,7 +20,11 @@ import { selectStudyCards } from '@/lib/study-scheduler'
 import { readStudyProgress, STUDY_PROGRESS_EVENT } from '@/lib/study-progress-storage'
 import type { Document } from '@/types/database'
 
-type Activity = { recent: Document[]; focus?: Document; opened: boolean; cardIds: string[] }
+type Suggestion = {
+  href: string; title: string; label: string; detail: string; action: string
+  icon: typeof BookOpenText; documentId?: string; position?: number; total?: number
+}
+type Activity = { recent: Document[]; focus?: Document; cardIds: string[] }
 
 export default function DashboardPage() {
   const { user, profile, isLoading } = useAuth()
@@ -29,7 +33,7 @@ export default function DashboardPage() {
   const firstName = profile?.name?.trim().split(/\s+/)[0]
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ owner: string; activity: Activity | null }>()
-  const [due, setDue] = useState(0)
+  const [selection, setSelection] = useState<{ activity: Activity; lang: string; choice?: Suggestion }>()
   const userId = user?.id
   const activity = userId && result?.owner === userId ? result.activity : undefined
 
@@ -39,9 +43,9 @@ export default function DashboardPage() {
     let current = true
     async function load(owner: string) {
       const { data, error } = await db.from('documents').select('*').eq('user_id', owner)
-        .order('created_at', { ascending: false }).limit(3)
+        .order('created_at', { ascending: false }).limit(4)
       if (error) throw error
-      const recent: Document[] = (data || []).slice(0, 3)
+      const recent: Document[] = (data || []).slice(0, 4)
       let lastId: string | null = null
       try { lastId = localStorage.getItem(`cramdesk-last-document:${owner}`) } catch { /* Optional on this device. */ }
       let last = recent.find(item => item.id === lastId)
@@ -55,22 +59,60 @@ export default function DashboardPage() {
         const { data: cards, error: cardError } = await db.from('flashcards').select('id, question').eq('document_id', focus.id)
         if (!cardError) cardIds = (cards || []).filter(card => isCourseQuestion(card.question)).map(card => card.id)
       }
-      if (current) setResult({ owner, activity: { recent, focus, opened: Boolean(last), cardIds } })
+      if (current) setResult({ owner, activity: { recent, focus, cardIds } })
     }
     load(userId).catch(() => { if (current) setResult({ owner: userId, activity: null }) })
     return () => { current = false }
   }, [userId, attempt])
 
+  // One recommendation. Prefer a paused session, then due cards, then reading.
   useEffect(() => {
     if (!activity || !userId) return
     const owner = userId
-    const { cardIds } = activity
-    function update() {
-      const progress = readStudyProgress(owner, cardIds)
-      setDue(selectStudyCards(cardIds.map(id => ({ id })), progress).length)
+    const current = activity
+    const { focus, cardIds } = current
+    function suggest(): Suggestion | undefined {
+      try {
+        const course = listCourses(localStorage, owner, language).courses.find(item => item.session.completed.length < item.session.plan.steps.length)
+        const quiz = focus?.status === 'completed' && resumeQuiz(localStorage.getItem(quizDraftKey(owner, focus.id, language)), new Set(cardIds))
+        if (focus && quiz && (!course || quiz.updated > course.updated)) {
+          return { href: `/documents/${focus.id}?view=quiz&resume=1`, title: documentTitle(focus.file_name), documentId: focus.id,
+            label: fr ? 'Quiz en cours' : 'Quiz in progress', icon: ListChecks,
+            detail: `Question ${quiz.currentIndex + 1} ${fr ? 'sur' : 'of'} ${quiz.questions.length}`,
+            position: quiz.currentIndex + 1, total: quiz.questions.length,
+            action: fr ? 'Reprendre le quiz' : 'Resume quiz' }
+        }
+        if (course) {
+          const { plan, activeStep, lessons } = course.session
+          const position = activeStep + 1
+          return { href: courseHref(course), title: courseHeading(plan.title, fr).title, documentId: course.documentId || undefined,
+            label: fr ? 'Parcours guidé' : 'Guided course', icon: GraduationCap,
+            detail: `${fr ? 'Étape' : 'Step'} ${position} ${fr ? 'sur' : 'of'} ${plan.steps.length} · ${stepTitle(plan.steps[activeStep].title)}`,
+            position, total: plan.steps.length,
+            action: lessons[activeStep] ? (fr ? 'Reprendre la leçon' : 'Resume lesson') : (fr ? 'Continuer le parcours' : 'Continue course') }
+        }
+      } catch { /* Local history is optional. Reading is still available. */ }
+      if (!focus) return
+      const title = documentTitle(focus.file_name)
+      const documentId = focus.id
+      const href = '/documents/' + documentId
+      if (focus.status === 'failed') return { title, documentId, href, icon: BookOpenText, label: fr ? 'Import interrompu' : 'Import interrupted',
+        detail: fr ? 'Ton PDF est enregistré. Tu peux reprendre son analyse.' : 'Your PDF is saved. You can retry the analysis.',
+        action: fr ? 'Retrouver mon PDF' : 'Open my PDF' }
+      if (focus.status === 'processing') return { title, documentId, href, icon: Loader2, label: fr ? 'Import en cours' : 'Import in progress',
+        detail: t('aiAnalyzing'), action: fr ? 'Suivre la préparation' : 'Check progress' }
+      const due = selectStudyCards(cardIds.map(id => ({ id })), readStudyProgress(owner, cardIds)).length
+      if (due) return { title, documentId, href: `/flashcards?document=${documentId}&study=due`, icon: Layers3,
+        label: fr ? 'Révision du jour' : 'Today’s review',
+        detail: fr ? 'Commence par les cartes prioritaires de ce document.' : 'Start with the priority cards from this document.',
+        action: fr ? `Réviser ${due} carte${due > 1 ? 's' : ''}` : `Review ${due} card${due > 1 ? 's' : ''}` }
+      return { title, documentId, href, icon: BookOpenText, label: fr ? 'Fiche de révision' : 'Study notes',
+        detail: fr ? 'Retrouve les idées clés et pose tes questions sur ce PDF.' : 'Read the key ideas and ask questions about this PDF.',
+        action: fr ? 'Lire la fiche' : 'Read notes' }
     }
-    const timer = window.setInterval(update, 60000)
+    const update = () => setSelection({ activity: current, lang: language, choice: suggest() })
     const initial = window.setTimeout(update, 0)
+    const timer = window.setInterval(update, 60000)
     window.addEventListener('focus', update)
     window.addEventListener('storage', update)
     window.addEventListener(STUDY_PROGRESS_EVENT, update)
@@ -81,104 +123,80 @@ export default function DashboardPage() {
       window.removeEventListener('storage', update)
       window.removeEventListener(STUDY_PROGRESS_EVENT, update)
     }
-  }, [userId, activity])
+  }, [userId, activity, language, fr, t])
 
-  const [resume, setResume] = useState<{ href: string; title: string; detail: string }>()
-  useEffect(() => {
-    if (!userId || !activity) return
-    const owner = userId
-    const { focus, cardIds } = activity
-    function updateResume() {
-      try {
-        const course = listCourses(localStorage, owner, language).courses.find(item => item.session.completed.length < item.session.plan.steps.length)
-        const quiz = focus?.status === 'completed' && resumeQuiz(localStorage.getItem(quizDraftKey(owner, focus.id, language)), new Set(cardIds))
-        if (focus && quiz && (!course || quiz.updated > course.updated)) {
-          setResume({ href: `/documents/${focus.id}?view=quiz`, title: focus.file_name.replace(/\.pdf$/i, ''),
-            detail: `Quiz · Question ${quiz.currentIndex + 1} / ${quiz.questions.length}` })
-        } else if (course) {
-          const params = new URLSearchParams({ resume: course.key.split(':')[4] || 'original' })
-          if (course.documentId) params.set('document', course.documentId)
-          setResume({ href: '/apprendre?' + params, title: courseHeading(course.session.plan.title, fr).title,
-            detail: `${fr ? 'Étape' : 'Step'} ${course.session.activeStep + 1} / ${course.session.plan.steps.length} · ${course.session.plan.steps[course.session.activeStep].title}` })
-        } else setResume(undefined)
-      } catch { setResume(undefined) }
-    }
-    const timer = window.setTimeout(updateResume, 0)
-    window.addEventListener('focus', updateResume)
-    return () => { clearTimeout(timer); window.removeEventListener('focus', updateResume) }
-  }, [userId, language, fr, activity])
-
-  const doc = activity?.focus
-  const ready = doc?.status === 'completed'
-  const count = new Intl.NumberFormat(language).format(due)
-  const review = fr ? `Réviser ${count} carte${due > 1 ? 's' : ''}` : `Review ${count} card${due > 1 ? 's' : ''}`
+  const choice = selection?.choice
+  const recent = activity?.recent.filter(item => item.id !== choice?.documentId).slice(0, 3) || []
   const date = new Intl.DateTimeFormat(language, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date())
+  const balance = profile && getPageBalance(profile)
 
-  return <div className="cd-page">
+  return <div className="cd-page cd-today">
     <header className="cd-page-heading">
       <div className="min-w-0">
         <p className="cd-kicker mb-2" suppressHydrationWarning><CalendarDays className="size-4" aria-hidden />{date}</p>
         <h1 className="cd-title">{fr ? 'Bonjour' : 'Hello'}{firstName && <>, <em>{firstName}</em></>}{fr ? ' !' : '!'}</h1>
       </div>
-      {doc && <ImportDocumentButton compact variant="outline" className="cd-outline cd-import" />}
     </header>
-
-    {isLoading || activity === undefined ? (
-      <div role="status" aria-label={t('processing')}><Skeleton className="h-64 rounded-3xl" /><Skeleton className="mt-8 h-40 rounded-3xl" /></div>
+    {isLoading || activity === undefined || (activity && (selection?.activity !== activity || selection.lang !== language)) ? (
+      <div role="status" aria-label={t('processing')}><Skeleton className="h-64 rounded-3xl" /><Skeleton className="mt-8 h-24 rounded-3xl" /></div>
     ) : !activity ? (
       <div role="alert" className="cd-alert">
         <p>{fr ? 'Ta bibliothèque est temporairement indisponible. Tes documents sont conservés.' : 'Your library is temporarily unavailable. Your documents are safe.'}</p>
         <button className="cd-outline mt-4" onClick={() => { setResult(undefined); setAttempt(value => value + 1) }}>{fr ? 'Réessayer' : 'Try again'}</button>
       </div>
     ) : <>
-      {resume && <Link href={resume.href} className="cd-resume-row">
-        <span className="min-w-0">
-          <strong className="block truncate">{resume.title}</strong>
-          <span className="cd-meta block truncate">{resume.detail}</span>
-        </span>
-        <span className="inline-flex shrink-0 items-center gap-2 font-semibold text-[var(--cd-brand-hover)]">{fr ? 'Reprendre' : 'Resume'} <ArrowRight className="size-4" /></span>
-      </Link>}
+      {balance && (!balance.active || !balance.remaining) && <UsageCard />}
       <section className="cd-feature">
-        {doc ? <div className="min-w-0">
-          <p className="cd-kicker mb-4">{due ? <Layers3 className="size-4" /> : <BookOpenText className="size-4" />}
-            {due ? (fr ? 'À réviser' : 'Due for review') : activity.opened ? (fr ? 'Dernier cours ouvert' : 'Last opened') : (fr ? 'Cours récent' : 'Recent document')}
-          </p>
-          <h2 className="line-clamp-2" title={doc.file_name}>{doc.file_name.replace(/\.pdf$/i, '')}</h2>
-          <p className="mt-3">{!ready ? doc.status === 'failed' ? (fr ? 'L’analyse a échoué. Tu peux la relancer depuis le document.' : 'Analysis failed. Open the document to retry.') : t('aiAnalyzing')
-            : due ? (fr ? 'Commence par les cartes prioritaires de ce cours.' : 'Start with the highest priority cards in this course.')
-              : (fr ? 'Retrouve ta fiche et teste tes connaissances avec un quiz.' : 'Read your notes and check your understanding with a quiz.')}</p>
-          <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-1">
-            {due > 0 && <Link className="cd-action" href={`/flashcards?document=${doc.id}&study=due`}>{review}<ArrowRight /></Link>}
-            <Link href={`/documents/${doc.id}`} className={due ? 'cd-link' : 'cd-action'}>
-              {ready ? fr ? 'Ouvrir la fiche' : 'Open notes' : t('openDocument')}
-              {!due && (doc.status === 'processing' ? <Loader2 className="animate-spin" /> : <ArrowRight />)}
-            </Link>
-          </div>
+        {choice ? <div className="min-w-0">
+          <p className="cd-kicker mb-4"><choice.icon className="size-4" aria-hidden />{choice.label}</p>
+          <h2 className="line-clamp-2" title={choice.title}>{choice.title}</h2>
+          <p className="mt-3 break-words">{choice.detail}</p>
+          {choice.total && choice.position && choice.total <= 10 && <div aria-hidden className="cd-position">
+            {Array.from({ length: choice.total }, (_, i) => <span key={i} data-current={i < choice.position! || undefined} />)}
+          </div>}
+          <Link className="cd-action mt-6" href={choice.href}>{choice.action}<ArrowRight /></Link>
         </div> : <div>
           <p className="cd-kicker mb-4"><BookOpenText className="size-4" />{fr ? 'Première séance' : 'First session'}</p>
           <h2>{fr ? 'Quel cours veux-tu réviser ?' : 'What would you like to study?'}</h2>
           <p className="mt-3">{user?.user_metadata.signup_source === 'quizlet-guide'
               ? (fr ? 'Choisis ton cours pour préparer tes premières cartes. Tu pourras vérifier chaque réponse dans ton PDF.' : 'Choose your course PDF to create your first flashcards. Check each answer against the original text.')
-              : (fr ? 'Importe ton PDF pour obtenir une fiche de révision. Tu pourras ensuite créer des cartes ou un quiz.' : 'Upload your PDF for a set of study notes. You can then create flashcards or a quiz.')}</p>
+              : (fr ? 'Importe un PDF pour lire sa fiche ou choisis un sujet pour apprendre pas à pas.' : 'Upload a PDF for study notes or choose a topic to learn step by step.')}</p>
           <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-1">
             <ImportDocumentButton className="cd-action">{fr ? 'Importer mon cours' : 'Upload my PDF'}</ImportDocumentButton>
-            <Link className="cd-link" href="/apprendre">{fr ? 'Partir d’un sujet libre' : 'Start with a topic'}<ArrowRight /></Link>
+            <Link className="cd-link" href="/apprendre?new=1">{fr ? 'Partir d’un sujet libre' : 'Start with a topic'}<ArrowRight /></Link>
           </div>
         </div>}
         <StudyArt />
       </section>
-      <UsageCard />
-      {doc && <section>
-        <div className="cd-section-heading">
-          <h2 className="cd-heading">{fr ? 'Cours récents' : 'Recent documents'}</h2>
-          <Link className="cd-link" href="/documents">{t('viewAll')}<ArrowRight /></Link>
-        </div>
-        <div className="cd-shelf">{activity.recent.map(item => <DocumentCard key={item.id} document={item} />)}</div>
+      {choice && <div className="cd-launch">
+        <ImportDocumentButton variant="ghost" className="cd-start">
+          <strong>{fr ? 'Importer un PDF' : 'Upload a PDF'}</strong>
+          <span>{fr ? 'Obtenir une fiche et réviser' : 'Get study notes and practise'}</span>
+        </ImportDocumentButton>
+        <Link className="cd-start" href="/apprendre?new=1">
+          <GraduationCap aria-hidden />
+          <span><strong>{fr ? 'Apprendre un sujet' : 'Learn a topic'}</strong>
+          <span>{fr ? 'Créer un parcours de leçons' : 'Build a guided course'}</span></span>
+        </Link>
+      </div>}
+      {!!recent.length && <section className="mt-8">
+        <h2 className="cd-heading mb-4">{fr ? 'Documents récents' : 'Recent documents'}</h2>
+        <ul className="cd-panel cd-row-list divide-y divide-[var(--cd-line)]">
+          {recent.map(item => <li key={item.id}>
+            <Link className="cd-cover-link" href={`/documents/${item.id}`} title={item.file_name}>
+              <CourseCover id={item.id} />
+              <span className="flex-1 min-w-0">
+                <strong className="block font-semibold truncate">{documentTitle(item.file_name)}</strong>
+                <span className="cd-meta">{item.status === 'failed' ? (fr ? 'Import interrompu' : 'Import interrupted') : item.status === 'processing' ? t('processing') :
+                  `PDF · ${item.pages_count} page${item.pages_count === 1 ? '' : 's'}`}</span>
+              </span>
+              <span className="cd-meta hidden sm:block">{new Date(item.created_at).toLocaleDateString(language, { dateStyle: 'medium' })}</span>
+              <ArrowRight className="size-4 text-[var(--cd-muted)]" aria-hidden />
+            </Link>
+          </li>)}
+        </ul>
       </section>}
     </>}
-    <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--cd-line)] pt-3">
-      {doc && <Link href="/apprendre" className="cd-link"><GraduationCap />{fr ? 'Apprendre un nouveau sujet' : 'Learn a new topic'}</Link>}
-      <WorkspaceTutorialButton />
-    </div>
+    <div className="mt-6"><WorkspaceTutorialButton /></div>
   </div>
 }

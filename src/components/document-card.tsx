@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Loader2, Trash2 } from 'lucide-react'
 import { useLanguage } from '@/lib/i18n'
 import type { Document } from '@/types/database'
+import { documentTitle } from '@/lib/learning-presentation'
 import { CourseCover } from './study-art'
 
 interface DocumentCardProps {
@@ -41,7 +42,7 @@ export function DocumentCard({ document, onDelete }: DocumentCardProps) {
       </div>
       <h3 className="mt-4 flex-1">
         <Link href={`/documents/${id}`} className="cd-book-title" title={file_name}>
-          <span className="line-clamp-2">{file_name.replace(/\.pdf$/i, '')}</span>
+          <span className="line-clamp-2">{documentTitle(file_name)}</span>
         </Link>
       </h3>
       <footer>
