@@ -7,6 +7,7 @@ export type VoiceSink = {
 type Reply = {
   answer: string
   mastered: boolean
+  source?: { quote: string; page: number | null } | null
   voiceRemaining?: number
   voiceLimit?: number
   fallback?: 'limit' | 'unavailable'

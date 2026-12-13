@@ -21,7 +21,8 @@ const pdfLabels = {
 
 export type PdfSource = Pick<Document, 'id' | 'file_name' | 'file_path' | 'pages_count'>
 
-export function usePdfPanel(document: PdfSource | null, followPage = false) {
+export function usePdfPanel(document: PdfSource | null, layout: 'document' | 'lesson' = 'lesson') {
+  const followPage = layout === 'document'
   const { t, language } = useLanguage()
   const [supabase] = useState(() => createClient())
   const [visibleFor, setVisibleFor] = useState<string>()
@@ -53,16 +54,23 @@ export function usePdfPanel(document: PdfSource | null, followPage = false) {
     return () => observer.disconnect()
   }, [pdfVisible])
 
+  // Match the document grid. Keep the reading and tutor columns usable during drag.
+  const threeColumns = followPage && workspaceWidth >= 1080
+  const gap = 16
+  const tutorWidth = Math.min(400, Math.max(300, Math.round(workspaceWidth * .25)))
+  const railWidth = workspaceWidth >= 1600 ? 220 + gap : 0
+  const reserved = threeColumns ? 380 + railWidth + 2 * gap + tutorWidth : 360
+  const maxWidth = Math.max(320, Math.min(1200, Math.floor(workspaceWidth - reserved)))
+  const actualWidth = Math.min(pdfPaneWidth, maxWidth)
   const updatePdfWidth = (width: number) => {
-    const available = workspaceRef.current?.getBoundingClientRect().width || window.innerWidth
-    const next = Math.round(Math.min(Math.max(width, 320), Math.max(320, available - 360)))
+    const next = Math.round(Math.min(Math.max(width, 320), maxWidth))
     setPdfPaneWidth(next)
     try { window.localStorage.setItem('cramdesk-pdf-panel-width', String(next)) } catch { /* Optional preference */ }
   }
 
   const openPdf = useCallback(async (page?: number) => {
     if (!document) return
-    if (window.innerWidth < 768) window.scrollTo({ top: 0 })
+    if (window.innerWidth < (followPage ? 1130 : 768)) window.scrollTo({ top: 0 })
     setVisibleFor(document.id)
     setMobilePane('pdf')
     setPdfError(false)
@@ -85,7 +93,7 @@ export function usePdfPanel(document: PdfSource | null, followPage = false) {
     } finally {
       if (request === requestId.current) setPdfLoading(false)
     }
-  }, [document, pdfUrl, supabase])
+  }, [document, pdfUrl, supabase, followPage])
 
   useEffect(() => {
     if (!followPage || !document || initialSourceOpened.current) return
@@ -122,7 +130,7 @@ export function usePdfPanel(document: PdfSource | null, followPage = false) {
 
   )
   const tabs = (
-          <div className={pdfVisible ? 'border-b border-[var(--cd-line)] px-4 py-2 md:hidden' : 'hidden'}>
+          <div className={!pdfVisible ? 'hidden' : followPage ? 'cd-reader-tabs' : 'border-b border-[var(--cd-line)] px-4 py-2 md:hidden'}>
             <div className="flex rounded-xl bg-[#eee9e4] p-1" role="group" aria-label={pdfCopy.views}>
               <button type="button" onClick={() => setMobilePane('study')} aria-pressed={mobilePane === 'study'} className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold ${mobilePane === 'study' ? 'bg-white text-[var(--cd-ink)] shadow-sm' : 'text-[var(--cd-muted)]'}`}>{pdfCopy.study}</button>
               <button type="button" onClick={() => setMobilePane('pdf')} aria-pressed={mobilePane === 'pdf'} className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold ${mobilePane === 'pdf' ? 'bg-white text-[var(--cd-ink)] shadow-sm' : 'text-[var(--cd-muted)]'}`}>{pdfCopy.pdf}</button>
@@ -131,22 +139,22 @@ export function usePdfPanel(document: PdfSource | null, followPage = false) {
 
   )
   const pane = document && pdfVisible && (
-            <aside aria-label={pdfCopy.pdf} className={`${mobilePane === 'study' ? 'hidden md:flex' : 'flex'} document-pdf-pane relative min-w-0 flex-col border-l border-[var(--cd-line)] bg-white md:sticky md:top-[74px] md:h-[calc(100dvh-74px)]`}>
+            <aside aria-label={pdfCopy.pdf} className={`${!followPage && mobilePane === 'study' ? 'hidden md:flex' : 'flex'} document-pdf-pane relative min-w-0 flex-col border-l border-[var(--cd-line)] bg-white md:sticky md:top-[74px] md:h-[calc(100dvh-74px)]`}>
               <div
                 role="separator"
                 aria-label={pdfCopy.resize}
                 aria-orientation="vertical"
                 aria-valuemin={320}
-                aria-valuemax={Math.max(320, Math.round(workspaceWidth - 360))}
-                aria-valuenow={Math.min(pdfPaneWidth, Math.max(320, Math.round(workspaceWidth - 360)))}
+                aria-valuemax={maxWidth}
+                aria-valuenow={actualWidth}
                 tabIndex={0}
                 className="absolute -left-[22px] top-0 z-10 hidden h-full w-11 cursor-col-resize touch-none items-center justify-center focus-visible:outline-2 focus-visible:outline-[var(--cd-brand)] md:flex"
                 onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); setResizingPdf(true) }}
-                onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) updatePdfWidth((workspaceRef.current?.getBoundingClientRect().right || window.innerWidth) - event.clientX) }}
+                onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) updatePdfWidth((event.currentTarget.parentElement?.getBoundingClientRect().right || window.innerWidth) - event.clientX) }}
                 onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); setResizingPdf(false) }}
                 onPointerCancel={() => setResizingPdf(false)}
                 onKeyDown={event => {
-                  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); updatePdfWidth(pdfPaneWidth + (event.key === 'ArrowLeft' ? 32 : -32)) }
+                  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); updatePdfWidth(actualWidth + (event.key === 'ArrowLeft' ? 32 : -32)) }
                   if (event.key === 'Home') { event.preventDefault(); updatePdfWidth(320) }
                   if (event.key === 'End') { event.preventDefault(); updatePdfWidth(1200) }
                 }}
@@ -168,7 +176,8 @@ export function usePdfPanel(document: PdfSource | null, followPage = false) {
             </aside>
 
   )
-  return { tabs, toggle, pane, openPdf, workspaceRef, pdfVisible, pdfPaneWidth, mobilePane }
+  return { tabs, toggle, pane, openPdf, workspaceRef, pdfVisible, pdfPaneWidth: actualWidth, mobilePane,
+    selectedPage: pdfVisible && pdfSourceUrl ? pdfPage : undefined, tutorWidth }
 }
 
 export function PdfSplit({ panel, children }: { panel: ReturnType<typeof usePdfPanel>; children: ReactNode }) {

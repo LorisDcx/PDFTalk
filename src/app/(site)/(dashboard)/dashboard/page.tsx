@@ -175,8 +175,8 @@ export default function DashboardPage() {
         </ImportDocumentButton>
         <Link className="cd-start" href="/apprendre?new=1">
           <GraduationCap aria-hidden />
-          <span><strong>{fr ? 'Apprendre un sujet' : 'Learn a topic'}</strong>
-          <span>{fr ? 'Créer un parcours de leçons' : 'Build a guided course'}</span></span>
+          <span><strong>{fr ? 'Créer un parcours' : 'Create a course'}</strong>
+          <span>{fr ? 'À partir d’un sujet ou d’un PDF' : 'From a topic or a PDF'}</span></span>
         </Link>
       </div>}
       {!!recent.length && <section className="mt-8">

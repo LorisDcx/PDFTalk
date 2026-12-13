@@ -17,7 +17,8 @@ import { useAuth } from '@/components/auth-provider'
 import { DocumentSidebar } from '@/components/document-sidebar'
 import { Flashcards } from '@/components/flashcards'
 import { PDFChat } from '@/components/pdf-chat'
-import { PdfSplit, usePdfPanel } from '@/components/pdf-panel'
+import { usePdfPanel } from '@/components/pdf-panel'
+import { workspaceLabels } from '@/lib/workspace-navigation'
 import { courseHref, listCourses } from '@/lib/learning-history'
 import { documentTitle } from '@/lib/learning-presentation'
 import { CourseCover } from '@/components/study-art'
@@ -55,8 +56,9 @@ export default function DocumentPage() {
   const [openCardsQuiz, setOpenCardsQuiz] = useState(false)
   const [desktopLibraryOpen, setDesktopLibraryOpen] = useState(false)
   const [mobileLibraryOpen, setMobileLibraryOpen] = useState(false)
-  const panel = usePdfPanel(document, true)
-  const { openPdf, pdfVisible } = panel
+  const {
+    openPdf, pdfVisible, tabs, toggle, workspaceRef, mobilePane, pdfPaneWidth, tutorWidth, pane, selectedPage,
+  } = usePdfPanel(document, 'document')
   const [beforeChat, setBeforeChat] = useState<WorkspaceView>('summary')
   const [menuOpen, setMenuOpen] = useState(false)
   const [linked, setLinked] = useState<{ id: string; href: string; step: number; total: number }>()
@@ -324,7 +326,7 @@ export default function DocumentPage() {
           <div className="cd-document-title">
             <CourseCover id={document.id} />
             <h1 className="line-clamp-2" title={document.file_name}>{documentTitle(document.file_name)}</h1>
-            {digest && panel.toggle}
+            {digest && toggle}
           </div>
         </header>
 
@@ -341,7 +343,7 @@ export default function DocumentPage() {
             <p className="mt-3 text-[var(--cd-muted)]">{language === 'fr' ? 'Ton PDF est enregistré. Relance la préparation de ta fiche sans le réimporter.' : 'Your PDF is saved. Retry the analysis without uploading it again.'}</p>
             <div className="mt-7 flex flex-wrap justify-center gap-3">
               <Button onClick={() => void retryAnalysis()} disabled={retrying} className="cd-action">{retrying && <Loader2 className="mr-2 size-4 animate-spin" />}{retrying ? t('processing') : language === 'fr' ? 'Relancer l’analyse' : 'Retry analysis'}</Button>
-              <Button asChild variant="outline"><Link href="/dashboard"><ArrowLeft className="mr-2 size-4" />{t('dashboard')}</Link></Button>
+              <Button asChild variant="outline"><Link href="/dashboard"><ArrowLeft className="mr-2 size-4" />{workspaceLabels[language].desk}</Link></Button>
             </div>
           </div>
         ) : !digest ? (
@@ -350,9 +352,10 @@ export default function DocumentPage() {
             <Button variant="outline" className="mt-6" onClick={() => void loadDocument()}>{fr ? 'Réessayer' : 'Try again'}</Button>
           </div>
         ) : (
-          <PdfSplit panel={panel}>
-            <div className="cd-studio">
-              <div className="cd-desk" data-view={activeView}>
+          <div className="cd-studio">
+              {tabs}
+              <div ref={workspaceRef} className="cd-desk" data-view={activeView} data-split={pdfVisible || undefined} data-pane={mobilePane}
+                style={{ '--document-pdf-width': `${pdfPaneWidth}px`, '--desk-tutor-width': `${tutorWidth}px` } as React.CSSProperties}>
                 <nav className="cd-rail" aria-label={fr ? 'Étudier ce PDF' : 'Study this PDF'}>
                   <div className="cd-rail-compact">
                     <button className="cd-outline" aria-expanded={menuOpen} aria-controls="document-sections" onClick={() => setMenuOpen(!menuOpen)}>
@@ -468,12 +471,12 @@ export default function DocumentPage() {
                 <div hidden={activeView !== 'quiz'} className="cd-tool">
                   <Quiz key={`${userId}:${document.id}:${language}`} documentId={document.id} flashcards={flashcards} cardState={cardState} onViewCards={() => showView('cards')} openFromCards={openCardsQuiz} onAutoOpen={() => setOpenCardsQuiz(false)} />
                 </div>
+                {pane}
                 <aside className="cd-doc-tutor">
-                  <PDFChat key={`${userId}:${document.id}:${language}`} documentId={document.id} questions={digest.questions} onOpenSource={page => void openPdf(page)} />
+                  <PDFChat key={`${userId}:${document.id}:${language}`} documentId={document.id} questions={digest.questions} page={selectedPage} onOpenSource={page => void openPdf(page)} />
                 </aside>
               </div>
-            </div>
-          </PdfSplit>
+          </div>
         )}
       </div>
     </div>

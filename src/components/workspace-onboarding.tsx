@@ -13,20 +13,20 @@ const copy = {
   fr: {
     help: 'Comment utiliser CramDesk ?', welcome: 'Bienvenue dans ton espace', intro: 'Trois étapes pour passer d’un sujet à une vraie compréhension.',
     steps: [
-      { title: 'Retrouve ta séance', body: 'Sur Aujourd’hui, reprends la leçon ou le quiz en cours. Pour changer de sujet, importe un PDF ou crée un parcours.', icon: BookOpenText },
-      { title: 'Révise un document', body: 'Ouvre un PDF dans Documents. Lis sa fiche, interroge le professeur ou teste-toi avec un quiz et des flashcards. Sur mobile, ouvre le menu de la fiche pour changer d’activité.', icon: FileText },
-      { title: 'Apprends pas à pas', body: 'Dans Apprendre, pars d’un sujet ou choisis un PDF. Depuis une fiche, Parcours guidé sélectionne déjà ton PDF. Suis les leçons et retrouve ta progression dans Mes parcours.', icon: ListChecks },
+      { title: 'Retrouve ta séance', body: 'Le Bureau te propose de reprendre ta dernière séance. Tu peux aussi y importer un PDF ou créer un parcours.', icon: BookOpenText },
+      { title: 'Retrouve tes documents', body: 'Dans Documents, ouvre Mes PDF pour réviser une fiche ou parler au professeur. Mes parcours regroupe tes leçons et ta progression sur ce navigateur.', icon: FileText },
+      { title: 'Apprends pas à pas', body: 'Choisis « Créer un parcours » pour partir d’un sujet ou d’un PDF. Depuis une fiche, « Parcours guidé » reprend directement ton PDF.', icon: ListChecks },
     ],
-    next: 'Suivant', back: 'Précédent', skip: 'Passer le tutoriel', start: 'Commencer à apprendre', close: 'Fermer le tutoriel', progress: 'Étape', saving: 'Enregistrement…', error: 'Impossible d’enregistrer la fin du tutoriel sur ton compte. Réessaie ou continue dans ce navigateur.', local: 'Continuer dans ce navigateur',
+    next: 'Suivant', back: 'Précédent', skip: 'Passer le tutoriel', start: 'Créer un parcours', close: 'Fermer le tutoriel', progress: 'Étape', saving: 'Enregistrement…', error: 'Impossible d’enregistrer la fin du tutoriel sur ton compte. Réessaie ou continue dans ce navigateur.', local: 'Continuer dans ce navigateur',
   },
   en: {
     help: 'How do I use CramDesk?', welcome: 'Welcome to your workspace', intro: 'Three steps to turn a topic into real understanding.',
     steps: [
-      { title: 'Pick up where you left off', body: 'Today takes you back to your current lesson or quiz. To switch topics, upload a PDF or start another course.', icon: BookOpenText },
-      { title: 'Study a document', body: 'Open a PDF in Documents. Read the notes, ask your tutor a question or practise with a quiz and flashcards. On mobile, open the study notes menu to switch activities.', icon: FileText },
-      { title: 'Learn step by step', body: 'Start with a topic or a PDF in Learn. Guided course in your notes opens Learn with the PDF selected. Follow the lessons and find your progress in My courses.', icon: ListChecks },
+      { title: 'Pick up where you left off', body: 'Resume your last session from the Dashboard. You can also upload a PDF or create a course there.', icon: BookOpenText },
+      { title: 'Find your materials', body: 'In Documents, open My PDFs for notes and voice tutoring. My courses keeps your lessons and progress in this browser.', icon: FileText },
+      { title: 'Learn step by step', body: 'Choose Create a course to start with a topic or a PDF. Guided course in your notes selects that PDF for you.', icon: ListChecks },
     ],
-    next: 'Next', back: 'Back', skip: 'Skip tutorial', start: 'Start learning', close: 'Close tutorial', progress: 'Step', saving: 'Saving…', error: 'Could not save tutorial completion to your account. Try again or continue in this browser.', local: 'Continue in this browser',
+    next: 'Next', back: 'Back', skip: 'Skip tutorial', start: 'Create a course', close: 'Close tutorial', progress: 'Step', saving: 'Saving…', error: 'Could not save tutorial completion to your account. Try again or continue in this browser.', local: 'Continue in this browser',
   },
 } as const
 
@@ -89,7 +89,7 @@ export function WorkspaceOnboarding() {
         {error && <div role="alert" className="space-y-2 rounded-xl border border-red-200 bg-red-50 p-3 text-base text-red-900"><p>{c.error}</p><button type="button" onClick={dismissLocally} className="min-h-11 font-semibold underline">{c.local}</button></div>}
         <div className="flex flex-wrap justify-between gap-3">
           {step > 0 && <Button variant="outline" className="min-h-11" disabled={saving} onClick={() => setStep(step - 1)}>{c.back}</Button>}
-          {step < 2 ? <Button className="ms-auto min-h-11 bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]" disabled={saving} onClick={() => setStep(step + 1)}>{c.next}</Button> : <Button className="ms-auto min-h-11 h-auto gap-2 whitespace-normal bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]" disabled={saving} onClick={() => void finish('/apprendre')}>{saving && <Loader2 className="size-4 animate-spin" />}{saving ? c.saving : c.start}</Button>}
+          {step < 2 ? <Button className="ms-auto min-h-11 bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]" disabled={saving} onClick={() => setStep(step + 1)}>{c.next}</Button> : <Button className="ms-auto min-h-11 h-auto gap-2 whitespace-normal bg-[var(--cd-brand)] text-white hover:bg-[var(--cd-brand-hover)]" disabled={saving} onClick={() => void finish('/apprendre?new=1')}>{saving && <Loader2 className="size-4 animate-spin" />}{saving ? c.saving : c.start}</Button>}
         </div>
         <button type="button" disabled={saving} onClick={() => void finish()} className="min-h-11 text-base text-[var(--cd-muted)] underline underline-offset-4">{c.skip}</button>
       </DialogContent>

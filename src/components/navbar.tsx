@@ -2,11 +2,12 @@
 
 import { authHref } from '@/lib/auth-navigation'
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
-import { usePathname } from 'next/navigation'
-import { ChevronDown, CreditCard, FolderOpen, GraduationCap, LayoutDashboard, LogOut, Menu, PenTool, Settings, X } from 'lucide-react'
+import { usePathname, useSearchParams } from 'next/navigation'
+import { createCourseHref, coursesHref, workspaceLabels } from '@/lib/workspace-navigation'
+import { ChevronDown, CreditCard, FolderOpen, Layers3, LayoutDashboard, Plus, LogOut, Menu, PenTool, Settings, X } from 'lucide-react'
 import { useAuth } from './auth-provider'
 import { Avatar, AvatarFallback } from './ui/avatar'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu'
@@ -134,6 +135,26 @@ function MobileGroup({ label, links, onNavigate }: { label: string; links: Heade
   </details>
 }
 
+function WorkspaceLinks({ closeMenu }: { closeMenu?: () => void }) {
+  const { t, language } = useLanguage()
+  const pathname = usePathname()
+  const params = useSearchParams()
+  const reading = pathname === '/apprendre' && (params.has('resume') || params.has('library'))
+  const labels = workspaceLabels[language]
+  const links = [
+    { href: '/dashboard', label: labels.desk, icon: LayoutDashboard, active: pathname === '/dashboard' },
+    { href: reading ? coursesHref : '/documents', label: t('documents'), icon: FolderOpen,
+      active: reading || pathname === '/documents' || pathname.startsWith('/documents/') },
+    { href: createCourseHref, label: labels.create, icon: Plus, active: pathname === '/apprendre' && !reading },
+    { href: '/flashcards', label: t('flashcards'), icon: Layers3, active: pathname === '/flashcards' },
+  ]
+  return links.map(({ href, label, icon: Icon, active }) => <Link key={href} href={href} onClick={closeMenu}
+    aria-current={active ? 'page' : undefined}
+    className={closeMenu ? `flex min-h-14 items-center gap-3 border-b border-[var(--cd-line)] px-2 text-base font-semibold ${active ? 'text-[var(--cd-brand)]' : 'text-[var(--cd-ink)]'}` : navClass(active)}>
+    {closeMenu && <Icon className="size-5" aria-hidden="true" />}{label}
+  </Link>)
+}
+
 export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {}) {
   const { user, profile, signOut } = useAuth()
   const pathname = usePathname()
@@ -166,18 +187,12 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
       { href: '/calculateur-moyenne', label: labels.average },
     ] : []),
   ]
-  const appLinks = [
-    { href: '/dashboard', label: language === 'fr' ? 'Aujourd’hui' : language === 'en' ? 'Today' : t('dashboard'), icon: LayoutDashboard },
-    { href: '/documents', label: t('documents'), icon: FolderOpen },
-    { href: '/apprendre', label: learnLabels[locale], icon: GraduationCap },
-    { href: '/flashcards', label: t('flashcards'), icon: GraduationCap },
-  ]
   const activePath = (href: string) => pathname === href || pathname.startsWith(`${href}/`)
   const freeActive = freeLinks.some(link => activePath(link.href))
   const studyActive = pathname === home || activePath(blogIndexPath(locale))
   const cardsActive = activePath(cardsHref) || activePath(medicalHref)
   const initials = (profile?.name || user?.email || 'U').slice(0, 2).toUpperCase()
-  const workspaceHeader = !!user && (appLinks.some(link => activePath(link.href)) || ['/billing', '/writer', '/settings'].some(activePath))
+  const workspaceHeader = !!user && ['/dashboard', '/documents', '/apprendre', '/flashcards', '/billing', '/writer', '/settings'].some(activePath)
   const closeMenu = () => setMenuOpen(false)
 
   useEffect(() => {
@@ -221,7 +236,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
       </Link>
 
       <nav className="hidden items-center justify-center gap-1 xl:flex" aria-label={user ? c.app : c.study}>
-        {user ? appLinks.map(link => <Link key={link.href} href={link.href} aria-current={activePath(link.href) ? 'page' : undefined} className={navClass(activePath(link.href))}>{link.label}</Link>) : <>
+        {user ? <Suspense><WorkspaceLinks /></Suspense> : <>
           <HeaderDropdown label={c.study} links={studyLinks} active={studyActive} open={openDropdown === 'study'} onOpenChange={setStudyOpen} />
           <Link href={cardsHref} aria-current={pathname === cardsHref ? 'page' : undefined} className={navClass(cardsActive)}>{c.cards}</Link>
         </>}
@@ -260,7 +275,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
     {menuOpen && <div id="main-mobile-menu" className="max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain border-t border-[var(--cd-line)] bg-[var(--cd-paper)] px-4 pb-5 shadow-sm xl:hidden">
       <div className="mx-auto max-w-[1280px]">
         <nav aria-label={user ? c.app : c.study}>
-          {user ? appLinks.map(link => <Link key={link.href} href={link.href} onClick={closeMenu} aria-current={activePath(link.href) ? 'page' : undefined} className={`flex min-h-14 items-center gap-3 border-b border-[var(--cd-line)] px-2 text-base font-semibold ${activePath(link.href) ? 'text-[var(--cd-brand)]' : 'text-[var(--cd-ink)]'}`}><link.icon className="size-5" aria-hidden="true" />{link.label}</Link>) : <>
+          {user ? <Suspense><WorkspaceLinks closeMenu={closeMenu} /></Suspense> : <>
             <MobileGroup label={c.study} links={studyLinks} onNavigate={closeMenu} />
             <Link href={cardsHref} onClick={closeMenu} className={`flex min-h-14 items-center border-b border-[var(--cd-line)] px-2 text-base font-semibold ${cardsActive ? 'text-[var(--cd-brand)]' : 'text-[var(--cd-ink)]'}`}>{c.cards}</Link>
           </>}

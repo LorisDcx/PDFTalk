@@ -2,6 +2,7 @@
 
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
+import { coursesHref } from '@/lib/workspace-navigation'
 import { learningControls } from '@/lib/learning-controls'
 import { frenchMathCourse, curriculumSource, teachingAnchor } from '@/lib/lesson-focus'
 import { learningCost } from '@/lib/learning-cost'
@@ -31,7 +32,7 @@ const purposes = ['understand', 'review', 'practice'] as const
 const fieldClass = 'mt-2 block min-h-11 w-full rounded-[var(--cd-radius-control)] border border-[var(--cd-line)] bg-white px-3 py-3 text-base font-normal leading-7 text-[var(--cd-ink)]'
 const actionClass = 'min-h-11 h-auto whitespace-normal bg-[var(--cd-brand)] px-5 py-3 text-base text-white hover:bg-[var(--cd-brand-hover)]'
 
-export function LearningWorkspace({ userId, selectedKey, setup, library, startNew = false, onNew, onResume, documentId = null, documentName, pdfToggle, onOpenSource }: { userId: string; selectedKey?: string; setup?: ReactNode; library?: ReactNode; startNew?: boolean; onNew?: () => void; onResume?: () => void; documentId?: string | null; documentName?: string; pdfToggle?: ReactNode; onOpenSource?: (page?: number) => void }) {
+export function LearningWorkspace({ userId, selectedKey, setup, startNew = false, onNew, onResume, documentId = null, documentName, pdfToggle, onOpenSource }: { userId: string; selectedKey?: string; setup?: ReactNode; startNew?: boolean; onNew?: () => void; onResume?: () => void; documentId?: string | null; documentName?: string; pdfToggle?: ReactNode; onOpenSource?: (page?: number) => void }) {
   const { language } = useLanguage()
   const { refreshProfile } = useAuth()
   const copy = learningCopy[language === 'fr' ? 'fr' : 'en']
@@ -246,6 +247,10 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     error={errorAction === 'coach' && coachMode === 'question' ? error : null}
     onAsk={(value, voice, sink) => coach('question', value, voice, sink)} />
 
+  if (selectedKey && !session && !editing) return <div role="alert" className="cd-panel p-6">
+    <p>{fr ? 'Ce parcours n’est pas disponible dans ce navigateur pour la langue choisie.' : 'This course isn’t available in this browser for the selected language.'}</p>
+    <Link href={coursesHref} className="cd-link mt-3"><ArrowLeft />{controls.library}</Link>
+  </div>
   return <div ref={workspaceRef} data-active={session && !editing ? true : undefined} className="learning-workspace space-y-6 text-[var(--cd-ink)]">
     {(!session || editing) && setup}
     {saveFailed && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-base text-red-900">{copy.saveError}</p>}
@@ -310,7 +315,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
           <h1>{title?.title}</h1>
         </div>
         <div className="cd-plan-actions" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>
-          {library || <Link href="/apprendre?library=1"><BookOpen aria-hidden="true" /><span>{controls.library}</span></Link>}
+          <Link href={coursesHref}><BookOpen aria-hidden="true" /><span>{controls.library}</span></Link>
           <button type="button" aria-label={controls.export} title={controls.export} onClick={exportCourse}>
             <Download aria-hidden="true" />
           </button>

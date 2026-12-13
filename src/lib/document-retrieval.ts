@@ -54,7 +54,7 @@ export function selectDocumentContext(content: string, question: string, maxChar
   if (content.length <= maxChars) return content
 
   const terms = [...new Set(words(question).filter(word => !STOP_WORDS.has(word)))].slice(-16)
-  const chunkSize = Math.min(2600, Math.max(1200, Math.floor((maxChars - 1200) / 5)))
+  const chunkSize = Math.min(2600, Math.max(500, Math.floor((maxChars - 1200) / 5)))
   const overlap = 200
   const chunks: { start: number; text: string; score: number }[] = []
   const markers = pageMarkers(content)
@@ -128,4 +128,19 @@ export function wholeCourseContext(content: string, steps?: CourseStep[], index 
     return page.slice(0, part) + ' … ' + page.slice(mid, mid + part) + ' … ' + page.slice(-part)
   })
   return preamble + 'Ordered page excerpts. Explain that details may be missing.\n' + excerpts.join('\n\n') + related
+}
+
+// A page number is only a hint. The document text always comes from the authenticated lookup.
+export function tutorDocumentContext(content: string, question: string, page?: number, budget = 15000) {
+  if (!page) return selectDocumentContext(content, question, budget)
+  const markers = pageMarkers(content)
+  const index = markers.findIndex(marker => marker.page === page)
+  const selected = index < 0 ? '' : content.slice(markers[index].start, markers[index + 1]?.start)
+  const intro = selected.replace(PAGE_MARKER, '').trim()
+    ? `The learner selected page ${page}. For "this page", use that page. Other questions may refer to other sections.`
+    : `No usable excerpt was found for selected page ${page}. Explain this if asked about that page. Never invent its contents.`
+  const available = budget - intro.length - 2
+  if (content.length <= available) return intro + '\n' + content
+  const pageText = selected.slice(0, Math.floor(available / 2))
+  return intro + '\n' + pageText + '\n' + selectDocumentContext(content, question, available - pageText.length)
 }

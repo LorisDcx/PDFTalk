@@ -1,8 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { useDeferredValue, useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, FileText, Loader2, Search, X } from 'lucide-react'
+import { useSearchParams } from 'next/navigation'
+import { LearningLibrary } from '@/components/learning-library'
+import { learningControls } from '@/lib/learning-controls'
+import { coursesHref, createCourseHref, workspaceLabels } from '@/lib/workspace-navigation'
+import { Suspense, useDeferredValue, useEffect, useState } from 'react'
+import { ArrowLeft, ArrowRight, BookOpen, Plus, FileText, Loader2, Search, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/components/auth-provider'
 import { useLanguage } from '@/lib/i18n'
@@ -30,9 +34,15 @@ const libraryLabels = {
 } as const
 
 export default function DocumentsPage() {
+  return <Suspense fallback={<div className="cd-page"><Skeleton className="h-40 rounded-2xl" /></div>}><DocumentsLibrary /></Suspense>
+}
+
+function DocumentsLibrary() {
+  const courses = useSearchParams().get('tab') === 'courses'
   const { user, isLoading: authLoading } = useAuth()
   const { language, t } = useLanguage()
   const labels = libraryLabels[language]
+  const nav = workspaceLabels[language]
   const { toast } = useToast()
   const [supabase] = useState(() => createClient())
   const [documents, setDocuments] = useState<Document[]>([])
@@ -49,7 +59,7 @@ export default function DocumentsPage() {
   const fr = language === 'fr'
 
   useEffect(() => {
-    if (!user) return
+    if (!user || courses) return
     let cancelled = false
     let request = supabase.from('documents').select('*').eq('user_id', user.id)
     if (deferredQuery.trim()) request = request.ilike('file_name', `%${deferredQuery.trim()}%`)
@@ -68,7 +78,7 @@ export default function DocumentsPage() {
       })
       .catch(() => { if (!cancelled) { setLoadError(true); setLoading(false) } })
     return () => { cancelled = true }
-  }, [user, page, deferredQuery, supabase, attempt])
+  }, [user, page, deferredQuery, supabase, attempt, courses])
 
   const handleDelete = async () => {
     if (!pendingDelete || deleting || !user) return
@@ -102,12 +112,17 @@ export default function DocumentsPage() {
     <div className="cd-page">
       <div>
         <header className="cd-page-heading">
-          <div className="flex flex-wrap items-baseline gap-x-6"><h1 className="cd-title">{t('myDocuments')}</h1>
-            <Link href="/apprendre?library=1" className="inline-flex min-h-11 items-center gap-2 font-semibold text-[var(--cd-brand)] hover:underline">{fr ? 'Mes parcours' : 'My courses'}<ArrowRight className="size-4" /></Link>
-          </div>
-          {(documents.length > 0 || query || page > 0 || loadError) && <ImportDocumentButton compact className="cd-action cd-import" />}
+          <h1 className="cd-title">{t('documents')}</h1>
+          {courses ? <Link className="cd-action cd-import" href={createCourseHref} aria-label={nav.create} title={nav.create}>
+            <Plus aria-hidden /><span className="hidden sm:inline">{nav.create}</span>
+          </Link> : (documents.length > 0 || query || page > 0 || loadError) && <ImportDocumentButton compact className="cd-action cd-import" />}
         </header>
+        <nav className="cd-library-tabs" aria-label={t('myDocuments')}>
+          <Link href="/documents" aria-current={!courses ? 'page' : undefined}><FileText aria-hidden />{nav.pdf}</Link>
+          <Link href={coursesHref} aria-current={courses ? 'page' : undefined}><BookOpen aria-hidden />{learningControls[language].library}</Link>
+        </nav>
 
+        {courses ? <LearningLibrary key={`${user.id}:${language}`} userId={user.id} /> : <>
         <div className={(!loading && !query && !documents.length && !page) ? 'hidden' : ''}>
           <div className="relative">
             <Search className="pointer-events-none absolute left-4 top-1/2 size-[18px] -translate-y-1/2 text-[#9a8796]" aria-hidden="true" />
@@ -156,7 +171,7 @@ export default function DocumentsPage() {
         <Dialog open={!!pendingDelete} onOpenChange={open => { if (!open && !deleting) setPendingDelete(null) }}>
           <DialogContent closeLabel={fr ? 'Fermer' : 'Close'} className="w-[calc(100%-32px)] rounded-2xl sm:rounded-2xl">
             <DialogHeader className="pe-8 text-start">
-              <DialogTitle className="cd-heading">{fr ? 'Supprimer ce cours ?' : 'Delete this course?'}</DialogTitle>
+              <DialogTitle className="cd-heading">{fr ? 'Supprimer ce PDF ?' : 'Delete this PDF?'}</DialogTitle>
               <DialogDescription className="break-words pt-2 text-base">
                 {pendingDelete?.file_name} {fr ? 'et ses contenus de révision seront supprimés définitivement.' : 'and its study materials will be permanently deleted.'}
               </DialogDescription>
@@ -178,6 +193,7 @@ export default function DocumentsPage() {
             <Button variant="outline" size="icon" aria-label={labels.next} disabled={!hasMore || loading} onClick={() => { setLoading(true); setPage(page + 1) }} className="size-11 rounded-xl border-[#e7d3c8] bg-white text-[#b84432]"><ArrowRight className="size-4" aria-hidden="true" /></Button>
           </nav>
         )}
+        </>}
       </div>
     </div>
   )

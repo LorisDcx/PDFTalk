@@ -25,9 +25,14 @@ type TutorProps = {
   disabled: boolean
   thinking: boolean
   error: ReactNode
+  documentTools?: {
+    page?: number
+    prompts: string[]
+    answerActions: (index: number, voice: boolean) => ReactNode
+  }
 }
 
-function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, error, messages, daily }: TutorProps & { daily: number }) {
+function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, error, messages, daily, documentTools }: TutorProps & { daily: number }) {
   const fr = language === 'fr'
   const [phase, setPhase] = useState<MicPhase>('idle')
   const [spoken, setSpoken] = useState('')
@@ -171,6 +176,9 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
     speak(answer, voice === 'cedar' ? lastAudio.current : undefined)
   }
 
+  const hint = documentTools?.page
+    ? (fr ? `Essaie « Explique-moi la page ${documentTools.page} »` : `Try “Explain page ${documentTools.page}”`)
+    : (fr ? 'Micro pour une question, téléphone pour une discussion mains libres.' : 'Tap the mic for one question or the phone for a hands-free conversation.')
   const recording = phase === 'recording'
   const capturing = phase !== 'idle'
   const cancel = !continuous && recording
@@ -218,7 +226,8 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
         {failed && phase === 'idle' && <button type="button" className="min-h-11 px-2 font-semibold underline" disabled={disabled} onClick={() => void send(spoken)}>{copy.retry}</button>}
         {phase === 'idle' && (playing ? <p>{streamText || caption}</p> : (thinking || failed) ? <p>{spoken}</p> :
           muted ? <p>{fr ? 'Réactive le micro pour reprendre la discussion.' : 'Unmute to continue the conversation.'}</p> :
-          !micError && !playbackError && !error && <p>{answer || (fr ? 'Micro pour une question, téléphone pour une discussion mains libres.' : 'Tap the mic for one question or the phone for a hands-free conversation.')}</p>)}
+          !micError && !playbackError && !error && <p>{answer || hint}</p>)}
+        {state === 'idle' && !failed && !muted && answer && documentTools?.answerActions(messages.length - 1, true)}
         {recording && <p>{continuous ? (fr ? 'Après ma réponse, le micro se rouvre.' : 'The mic reopens after my reply.') :
           (fr ? 'Fais une pause pour envoyer, ou appuie sur le carré.' : 'Pause to send, or tap the square.')}</p>}
       </div>
@@ -241,7 +250,7 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
   </section>
 }
 
-function TextConversation({ language, copy, messages, question, onBusy, onChange, onAsk, disabled, busy, thinking, error }: TutorProps) {
+function TextConversation({ language, copy, messages, question, onBusy, onChange, onAsk, disabled, busy, thinking, error, documentTools }: TutorProps) {
   const fr = language === 'fr'
   const input = useRef<HTMLTextAreaElement>(null)
   const thread = useRef<HTMLDivElement>(null)
@@ -250,24 +259,31 @@ function TextConversation({ language, copy, messages, question, onBusy, onChange
   useEffect(() => {
     if (thread.current) thread.current.scrollTop = thread.current.scrollHeight
   }, [messages, thinking, error])
-  const send = async () => {
-    if (busy || disabled || !question.trim()) return
-    setSent(question)
-    const reply = await onAsk(question.trim())
-    if (reply) onChange('')
+  const maxLength = documentTools ? 6000 : 3000
+  const send = async (value = question) => {
+    if (busy || disabled || !value.trim()) return
+    setSent(value)
+    const reply = await onAsk(value.trim())
+    if (reply && value === question) onChange('')
     setSent('')
     requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
   }
   return <>
     <div className="cd-thread" ref={thread} role="log" aria-label={copy.tutor}>
-      {!messages.length && !thinking && <div className="cd-chat-starters">
+      {!messages.length && !thinking && !error && (documentTools ? <div className="cd-chat-starters cd-pdf-prompts">
+        <p>{fr ? 'Une notion à éclaircir ? Pose une question sur ton PDF.' : 'Anything unclear? Ask a question about this PDF.'}</p>
+        {documentTools.prompts.map(prompt => <button key={prompt} type="button" disabled={disabled || busy} onClick={() => void send(prompt)}>{prompt}</button>)}
+      </div> : <div className="cd-chat-starters">
         <p>{fr ? 'Que veux-tu éclaircir dans cette leçon ?' : 'What would you like to go over?'}</p>
         {(fr ? ['Donne-moi un autre exemple.', 'Explique plus simplement.'] : ['Give me another example.', 'Explain in simpler terms.']).map(prompt =>
           <button key={prompt} type="button" disabled={disabled || busy} onClick={() => { onChange(prompt); input.current?.focus() }}>{prompt}</button>)}
-      </div>}
+      </div>)}
       {messages.map((message, index) => <div key={index} className={message.role === 'user' ? 'cd-chat-user' : 'cd-chat-reply'}>
-        <Markdown>{message.content}</Markdown>
-        {message.role === 'assistant' && <LearningReader text={message.narration || spokenText(message.content)} language={language} copy={copy} />}
+        {documentTools && message.role === 'user' ? <p className="whitespace-pre-wrap">{message.content}</p> : <Markdown>{message.content}</Markdown>}
+        {message.role === 'assistant' && <>
+          {documentTools?.answerActions(index, false)}
+          <LearningReader text={message.narration || spokenText(message.content)} language={language} copy={copy} />
+        </>}
       </div>)}
       {thinking && <>
         {sent && <p className="cd-chat-user">{sent}</p>}
@@ -276,7 +292,7 @@ function TextConversation({ language, copy, messages, question, onBusy, onChange
       {error}
     </div>
     <form className="cd-composer" onSubmit={event => { event.preventDefault(); void send() }}>
-      <textarea ref={input} rows={2} maxLength={3000} aria-label={copy.ask} placeholder={copy.askPlaceholder}
+      <textarea ref={input} rows={2} maxLength={maxLength} aria-label={copy.ask} placeholder={copy.askPlaceholder}
         value={thinking ? '' : question} disabled={disabled || busy} onChange={event => onChange(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -285,8 +301,8 @@ function TextConversation({ language, copy, messages, question, onBusy, onChange
           }
         }} />
       <div className="cd-send-row">
-        <LearningMicrophone language={language} copy={copy} disabled={disabled || question.length >= 3000} onBusy={onBusy} onPhase={setPhase}
-          onText={text => { onChange([question.trim(), text].filter(Boolean).join(' ').slice(0, 3000)); requestAnimationFrame(() => input.current?.focus()) }} />
+        <LearningMicrophone language={language} copy={copy} disabled={disabled || question.length >= maxLength} onBusy={onBusy} onPhase={setPhase}
+          onText={text => { onChange([question.trim(), text].filter(Boolean).join(' ').slice(0, maxLength)); requestAnimationFrame(() => input.current?.focus()) }} />
         {phase === 'transcribing' && <span className="text-sm">{fr ? 'Transcription…' : 'Transcribing…'}</span>}
         <button type="submit" className="cd-icon-button cd-send" aria-label={copy.send} title={copy.send} disabled={disabled || busy || !question.trim()}><ArrowUp className="size-5" /></button>
       </div>

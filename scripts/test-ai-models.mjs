@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
+import * as stream from '../src/lib/tutor-stream.ts'
 import * as policy from '../src/lib/ai-models.ts'
 import * as retrieval from '../src/lib/document-retrieval.ts'
 import * as quality from '../src/lib/course-question-quality.ts'
@@ -83,19 +84,39 @@ console.log('AI routing, request compatibility, incomplete output, cost estimate
 // Exercise the actual chat route: access checks, primary selection and one fallback.
 let documentAllowed = true, primaryFails = false, allFail = false, invalidFormat = false
 const calls = []
+let voiceSlots = 0, speechCalls = 0, limit = false, missingSource = false, failingVoice = false
+let lastPrompt = '', lastQuote = '', lastAnswer = ''
 const chatModules = {
+  '@/lib/study-language': language,
+  '@/lib/tutor-stream': stream,
+  '@/lib/learning-coaching': { reserveTutorVoice: async user => {
+    assert.equal(user, 'test')
+    voiceSlots++
+    return { code: limit ? 'voice_daily_limit' : null, remaining: limit ? 0 : 2, limit: 3 }
+  } },
+  '@/lib/learning-speech': { speakLesson: async (text, voice, lang, signal, tutor, push) => {
+    assert.equal(text, lastAnswer)
+    assert.equal(voice, 'cedar')
+    assert.equal(lang, 'French')
+    assert.equal(tutor, true)
+    assert(!signal.aborted)
+    speechCalls++
+    if (failingVoice) throw Error('Simulated outage')
+    push('AQI=')
+  } },
   'next/server': { NextResponse: Response },
   '@/lib/supabase/server': { createServerClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'test' } } }) } }) },
-  '@/lib/document-context': { getDocumentContextWithStatus: async () => documentAllowed
-    ? { content: '[[PAGE 1]] Compression isotherme. Gaz parfait. P1=1 atm, V1=8 L, V2=5 L.', code: null }
+  '@/lib/document-context': { getDocumentContextWithStatus: async (_db, _owner, _id, original) => original && missingSource ? { content: null, code: 'source_unavailable' } : documentAllowed
+    ? { content: '[[PAGE 1]] Compression isotherme. Gaz parfait. P1=1 atm, V1=8 L, V2=5 L. [[PAGE 2]] Compression isotherme. Exemple de détente.', code: null }
     : { content: null, code: 'subscription_expired' } },
   '@/lib/document-retrieval': retrieval, '@/lib/chat-tutor': tutor, '@/lib/chat-answer-format': formatting,
   '@/lib/openai': { createTextCompletion: async (task, _request, options) => {
+    lastPrompt = _request.messages[0].content
     calls.push(task)
     assert.equal(options.maxRetries, 0)
     assert.ok(options.signal)
     if (allFail || (primaryFails && task !== 'fallback')) throw new Error('Synthetic service failure')
-    return { choices: [{ message: { content: JSON.stringify({ answer: invalidFormat && task !== 'format' ? 'La formule $x' : 'Le travail reçu vaut environ 381 J.', sourceQuote: '' }) } }] }
+    return { choices: [{ message: { content: JSON.stringify({ answer: invalidFormat && task !== 'format' ? 'La formule $x' : lastAnswer || 'Le travail reçu vaut environ 381 J.', sourceQuote: lastQuote }) } }] }
   } },
 }
 const chatJs = ts.transpileModule(readFileSync(new URL('../src/app/(site)/api/chat/route.ts', import.meta.url), 'utf8'), {
@@ -123,3 +144,59 @@ allFail = true
 assert.equal((await chatExports.POST(chatRequest('Explique le cours'))).status, 502)
 assert.deepEqual(calls.splice(0), ['chat', 'fallback'])
 console.log('Chat access, task selection, fallback, format repair and provider failure passed')
+
+allFail = false
+invalidFormat = false
+lastQuote = 'Compression isotherme.'
+lastAnswer = 'La température reste constante.'
+const oral = (overrides = {}) => new Request('http://localhost/api/chat', { method: 'POST',
+  headers: { Accept: stream.tutorStreamType },
+  body: JSON.stringify({ documentId: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', question: 'Explique cette page',
+    language: 'fr', page: 2, spoken: true, synthesize: true, ...overrides }) })
+const frames = []
+const sink = { signal: new AbortController().signal, push: (frame, text) => frames.push([frame, text]) }
+documentAllowed = false
+assert.equal((await chatExports.POST(oral())).status, 403)
+documentAllowed = true
+missingSource = true
+assert.equal((await chatExports.POST(oral())).status, 409)
+missingSource = false
+assert.equal(voiceSlots, 0)
+assert.equal(calls.length, 0)
+const device = await (await chatExports.POST(oral({ synthesize: false }))).json()
+assert.equal(device.source.page, 2)
+assert.match(lastPrompt, /natural spoken French/)
+assert.match(lastPrompt, /selected page 2/)
+await chatExports.POST(oral({ spoken: false }))
+assert.equal(voiceSlots, 0)
+const audio = await chatExports.POST(oral())
+assert.match(audio.headers.get('content-type'), /ndjson/)
+const reply = await stream.readTutorReply(audio, sink)
+assert.deepEqual(frames, [['AQI=',lastAnswer]])
+assert.equal(reply.source.page, 2)
+assert.equal(reply.voiceRemaining, 2)
+assert.equal(reply.pagesUsed, 0)
+assert.equal(voiceSlots, 1)
+limit = true
+const fallback = await (await chatExports.POST(oral())).json()
+assert.equal(fallback.fallback, 'limit')
+assert.equal(fallback.answer, lastAnswer)
+assert.equal(speechCalls, 1)
+assert.equal(voiceSlots, 2)
+limit = false
+failingVoice = true
+const outage = await stream.readTutorReply(await chatExports.POST(oral()), sink)
+assert.equal(outage.fallback, 'unavailable')
+assert.equal(outage.answer, lastAnswer)
+lastAnswer = 'Texte long. '.repeat(60)
+lastQuote = 'Extrait inventé par erreur.'
+const long = await (await chatExports.POST(oral())).json()
+assert.equal(long.fallback, 'unavailable')
+assert.equal(long.source, null)
+assert.equal(voiceSlots, 3)
+assert.equal(speechCalls, 2)
+const pages = '[[PAGE 1]] ' + 'Un fait. '.repeat(1500) + '[[PAGE 2]] La force est constante. [[PAGE 3]] ' + 'Fin. '.repeat(3000)
+assert.match(retrieval.tutorDocumentContext(pages, 'ici', 2, 8000).slice(0, 300), /La force est constante/)
+assert.ok(retrieval.tutorDocumentContext(pages, 'ici', 1, 8000).length <= 8000)
+assert.match(retrieval.tutorDocumentContext(pages, 'ici', 4), /No usable excerpt/)
+console.log('PDF tutor page selection, voice access, shared limits, stream and device fallback passed')
