@@ -49,7 +49,7 @@ const pdfLabels = {
 export default function DocumentPage() {
   const { id: documentId } = useParams<{ id: string }>()
   const router = useRouter()
-  const { user, isLoading: authLoading } = useAuth()
+  const { user, isLoading: authLoading, refreshProfile } = useAuth()
   const userId = user?.id
   const { toast } = useToast()
   const { t, language } = useLanguage()
@@ -303,6 +303,7 @@ export default function DocumentPage() {
         if (result.code === 'subscription_expired') throw new Error(t('accessExpired'))
         throw new Error(language === 'fr' ? 'Analyse indisponible pour le moment. Ton PDF reste enregistré.' : 'Analysis is temporarily unavailable. Your PDF is still saved.')
       }
+      void refreshProfile().catch(() => undefined)
       await loadDocument()
       toast({ title: t('documentUploaded'), description: language === 'fr' ? 'Ton document est prêt à réviser.' : 'Your document is ready to study.' })
     } catch (error) {

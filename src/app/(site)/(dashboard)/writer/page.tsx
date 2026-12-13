@@ -75,7 +75,7 @@ const WRITING_CONFIGS: Record<WritingType, WritingConfig> = {
 }
 
 export default function WriterPage() {
-  const { user, isLoading: authLoading } = useAuth()
+  const { user, isLoading: authLoading, refreshProfile } = useAuth()
   const { t, language } = useLanguage()
   const c = language === 'fr'
     ? { text: 'Entre le texte à reformuler.', subject: 'Entre un sujet.', comment: 'Entre le texte à commenter.', failed: 'La génération a échoué. Réessaie dans un instant.', copied: 'Le texte a été copié dans le presse-papier.', copyError: 'La copie a échoué. Sélectionne le texte pour le copier.', credits: 'Crédits de reformulation restants', month: 'ce mois-ci', loading: 'Chargement des crédits…' }
@@ -167,6 +167,7 @@ export default function WriterPage() {
         throw new Error(language === 'fr' ? data.error || c.failed : c.failed)
       }
 
+      if (data.pagesUsed > 0) void refreshProfile().catch(() => undefined)
       setResult(data.content)
       if (activeType === 'humanize') {
         if (typeof data.creditsRemaining === 'number') {

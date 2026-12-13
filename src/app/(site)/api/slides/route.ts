@@ -203,7 +203,11 @@ IMPORTANT RULES:
     const actualPageCost = calculatePageCost('slides', actualSlideCount)
     if (actualPageCost === 0) throw new Error('AI returned no slides')
     const charge = await deductPages(supabase, user.id, actualPageCost)
-    if (!charge.success) return NextResponse.json({ error: charge.error }, { status: 403 })
+    if (!charge.success) {
+      return NextResponse.json({ error: charge.error, code: charge.code }, {
+        status: charge.code === 'quota_exceeded' ? 403 : 503,
+      })
+    }
     
     return NextResponse.json({ 
       title: parsed.title,

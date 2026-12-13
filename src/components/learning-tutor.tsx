@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, AudioLines, Phone, PhoneOff, Volume2, Info, Loader2, MessageSquare, Square } from 'lucide-react'
+import { ArrowUp, AudioLines, Mic, MicOff, X, Phone, PhoneOff, Volume2, Info, Loader2, MessageSquare, Square } from 'lucide-react'
 import { useAuth } from '@/components/auth-provider'
 import { voiceLimits } from '@/lib/plans'
 import type { VoiceSink } from '@/lib/tutor-stream'
@@ -10,7 +10,7 @@ import type { LearningMessage } from '@/lib/learning'
 import type { LearningCopy } from '@/lib/learning-copy'
 import { spokenText } from '@/lib/learning-voice'
 import { Markdown } from './learning-markdown'
-import { LearningMicrophone, type MicPhase } from './learning-microphone'
+import { LearningMicrophone, type MicPhase, type VoiceControls } from './learning-microphone'
 import { LearningReader, useLearningSpeech } from './learning-reader'
 
 type TutorProps = {
@@ -39,12 +39,13 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
   const [notice, setNotice] = useState('')
   const [failed, setFailed] = useState(false)
   const [continuous, setContinuous] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const [seconds, setSeconds] = useState(0)
+  const [micError, setMicError] = useState<string | null>(null)
   const [generation, setGeneration] = useState(0)
   const [streamText, setStreamText] = useState('')
   const [playback] = useState(() => new TutorPlayback())
-  const mic = useRef<{ start: () => void }>(null)
-  const active = useRef(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mic = useRef<VoiceControls>(null)
   const turn = useRef<AbortController | null>(null)
   const lastAudio = useRef<string | undefined>(undefined)
   const orb = useRef<HTMLDivElement>(null)
@@ -52,9 +53,8 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
   const last = messages.at(-1)
   const answer = last?.role === 'assistant' ? (last.narration || spokenText(last.content)) : ''
   const endLoop = useCallback(() => {
-    active.current = false
     setContinuous(false)
-    if (timer.current) clearTimeout(timer.current)
+    setMuted(false)
   }, [])
   const { speak, reading, caption, stop, error: playbackError } = useLearningSpeech(language, true, endLoop)
   const playing = reading || !!streamText
@@ -65,23 +65,38 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
     transcribing: copy.micLoading,
     thinking: fr ? 'Je réfléchis…' : 'Thinking…',
     speaking: fr ? 'Ton professeur parle' : 'Your tutor is speaking',
-    idle: fr ? 'À toi de parler' : 'Your turn',
+    idle: muted ? (fr ? 'Micro coupé' : 'Microphone muted') : fr ? 'À toi de parler' : 'Your turn',
   }[state]
 
   const interrupt = useCallback(() => {
-    if (timer.current) clearTimeout(timer.current)
     turn.current?.abort()
+    turn.current = null
     playback.stop()
     setStreamText('')
     stop()
   }, [playback, stop])
+  const discardRecording = useCallback(() => {
+    // Unmounting the recorder also invalidates a pending permission request.
+    setGeneration(n => n + 1)
+    setPhase('idle')
+    setSeconds(0)
+    orb.current?.style.setProperty('--level', '0')
+  }, [])
   const hangUp = useCallback(() => {
     endLoop()
     interrupt()
-    setGeneration(n => n + 1)
-    setPhase('idle')
-    orb.current?.style.setProperty('--level', '0')
-  }, [endLoop, interrupt])
+    discardRecording()
+  }, [endLoop, interrupt, discardRecording])
+
+  // Only an active, unmuted call can reopen the mic after a reply.
+  useEffect(() => {
+    if (!continuous || muted || state !== 'idle' || disabled) return
+    const timer = setTimeout(() => {
+      if (!document.hidden) mic.current?.start()
+    }, 350)
+    return () => clearTimeout(timer)
+  }, [continuous, muted, state, disabled])
+
   useEffect(() => {
     const hide = () => { if (document.hidden) hangUp() }
     const silence = (event: Event) => {
@@ -94,8 +109,6 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
       document.removeEventListener('visibilitychange', hide)
       window.removeEventListener('pagehide', hangUp)
       window.removeEventListener('cramdesk-stop-reading', silence)
-      active.current = false
-      if (timer.current) clearTimeout(timer.current)
       turn.current?.abort()
       playback.close()
     }
@@ -105,21 +118,14 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
     if (box) box.scrollTop = playing || thinking ? box.scrollHeight : 0
   }, [caption, streamText, playing, thinking])
 
-  function listenAfterPlayback() {
-    setStreamText('')
-    if (!active.current) return
-    timer.current = setTimeout(() => {
-      if (active.current && !document.hidden) mic.current?.start()
-    }, 350)
+  function toggleMute() {
+    if (!muted && (phase === 'permission' || phase === 'recording')) discardRecording()
+    setMuted(!muted)
   }
 
   function beginCall() {
     playback.prepare()
-    active.current = true
     setContinuous(true)
-    timer.current = setTimeout(() => {
-      if (active.current && !document.hidden) mic.current?.start()
-    }, 0)
   }
 
   async function send(text: string) {
@@ -134,6 +140,7 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
       push: (frame, answer) => playback.push(frame, answer, setStreamText),
     })
     if (caller.signal.aborted) return
+    turn.current = null
     if (!reply) { setFailed(true); endLoop(); return }
     if (reply.remaining !== undefined) setRemaining(reply.remaining)
     lastAudio.current = reply.audio
@@ -150,8 +157,8 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
       }
       setNotice(fr ? 'Cedar indisponible. Lecture sur cet appareil.' : 'Cedar unavailable. Using device voice.')
     }
-    if (playback.finish(listenAfterPlayback)) return
-    speak(reply.text, reply.audio, listenAfterPlayback)
+    if (playback.finish(() => setStreamText(''))) return
+    speak(reply.text, reply.audio)
   }
 
   const count = remaining === undefined
@@ -162,46 +169,72 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
     speak(answer, voice === 'cedar' ? lastAudio.current : undefined)
   }
 
+  const recording = phase === 'recording'
+  const capturing = phase !== 'idle'
+  const cancel = !continuous && recording
+  const sideLabel = continuous
+    ? muted ? (fr ? 'Réactiver le micro' : 'Unmute microphone') : (fr ? 'Couper le micro' : 'Mute microphone')
+    : cancel ? copy.micCancel : (fr ? 'Réécouter la réponse' : 'Replay answer')
+  const callLabel = continuous ? (fr ? 'Raccrocher' : 'End call') : (fr ? 'Mains libres' : 'Hands-free')
+  const mainLabel = recording ? copy.send : capturing ? copy.micCancel : playing || thinking || continuous ? copy.stop : copy.speak
+  function primaryAction() {
+    if (recording) mic.current?.finish()
+    else if (capturing) discardRecording()
+    else if (playing || thinking) interrupt()
+    else mic.current?.start()
+  }
+
   return <section className="cd-voice" data-state={state}>
-    <select aria-label={fr ? 'Voix du professeur' : 'Tutor voice'} className="min-h-11 max-w-full rounded-xl border border-[var(--cd-line)] bg-white px-3 text-sm"
-      value={voice} disabled={state !== 'idle' || continuous} onChange={event => {
-        setVoice(event.target.value as typeof voice)
-        setNotice('')
-        try { localStorage.setItem('cramdesk-tutor-voice', event.target.value) } catch {}
-      }}>
-      <option value="cedar">Cedar · {fr ? 'IA' : 'AI'} · {count}</option>
-      <option value="device">{fr ? 'Voix de l’appareil' : 'Device voice'}</option>
-    </select>
-    {notice && <p className="text-center text-sm" role="status">{notice}</p>}
-    <div className="cd-voice-center">
-      <div className="cd-orb" ref={orb} aria-hidden="true"><span /></div>
-      <p className="font-semibold" role="status">{status}</p>
+    <LearningMicrophone key={generation} language={language} copy={copy} disabled={disabled || muted}
+      onBusy={onBusy} onText={text => void send(text)} controls={mic} onStart={() => {
+        interrupt()
+        playback.prepare()
+      }} onCancel={endLoop} handsFree={continuous} voice onPhase={setPhase}
+      onError={setMicError} onSeconds={setSeconds}
+      onLevel={value => orb.current?.style.setProperty('--level', String(value))} />
+    <div className="cd-voice-body">
+      <select aria-label={fr ? 'Voix du professeur' : 'Tutor voice'} className="min-h-11 max-w-full rounded-xl border border-[var(--cd-line)] bg-white px-3 text-sm"
+        value={voice} disabled={state !== 'idle' || continuous} onChange={event => {
+          setVoice(event.target.value as typeof voice)
+          setNotice('')
+          try { localStorage.setItem('cramdesk-tutor-voice', event.target.value) } catch {}
+        }}>
+        <option value="cedar">Cedar · {fr ? 'IA' : 'AI'} · {count}</option>
+        <option value="device">{fr ? 'Voix de l’appareil' : 'Device voice'}</option>
+      </select>
+      <div className="cd-voice-center">
+        <div className="cd-orb" ref={orb} aria-hidden="true"><span /></div>
+        <p className="font-semibold"><span role="status">{status}</span>
+          {recording && <span className="ms-2 inline-block w-9 text-start tabular-nums text-sm text-[var(--cd-muted)]">{seconds} s</span>}
+        </p>
+      </div>
+      <div className="cd-caption" ref={transcript}>
+        {notice && <p className="text-sm" role="status">{notice}</p>}
+        {error}
+        {micError && <p role="alert" className="text-red-800">{micError}</p>}
+        {playbackError && <p role="alert" className="text-red-800">{copy.browserError}</p>}
+        {failed && phase === 'idle' && <button type="button" className="min-h-11 px-2 font-semibold underline" disabled={disabled} onClick={() => void send(spoken)}>{copy.retry}</button>}
+        {phase === 'idle' && (playing ? <p>{streamText || caption}</p> : (thinking || failed) ? <p>{spoken}</p> :
+          muted ? <p>{fr ? 'Réactive le micro pour reprendre la discussion.' : 'Unmute to continue the conversation.'}</p> :
+          !micError && !playbackError && !error && <p>{answer || (fr ? 'Micro pour une question, téléphone pour une discussion mains libres.' : 'Tap the mic for one question or the phone for a hands-free conversation.')}</p>)}
+        {recording && <p>{continuous ? (fr ? 'Après ma réponse, le micro se rouvre.' : 'The mic reopens after my reply.') :
+          (fr ? 'Fais une pause pour envoyer, ou appuie sur le carré.' : 'Pause to send, or tap the square.')}</p>}
+      </div>
     </div>
-    <div className="cd-caption" ref={transcript}>
-      {phase === 'idle' && (playing ? <p>{streamText || caption}</p> : (thinking || failed) ? <p>{spoken}</p> :
-        <p>{answer || (fr ? 'Pose une question au micro ou démarre une discussion mains libres.' : 'Tap the mic for one question or start a hands-free conversation.')}</p>)}
-      {phase === 'recording' && <p>{continuous ? (fr ? 'Après ma réponse, le micro se rouvre.' : 'The mic reopens after my reply.') :
-        (fr ? 'Fais une pause pour envoyer, ou appuie sur le carré.' : 'Pause to send, or tap the square.')}</p>}
-    </div>
-    {error}
-    {playbackError && <p role="alert" className="text-sm text-red-800">{copy.browserError}</p>}
     <div className="cd-voice-controls">
-      {state === 'idle' && answer && !failed && !continuous && <button type="button" className="cd-icon-button"
-        aria-label={fr ? 'Réécouter la réponse' : 'Replay answer'} title={fr ? 'Réécouter la réponse' : 'Replay answer'}
-        onClick={replay}><Volume2 className="size-5" /></button>}
-      {(playing || thinking) && !continuous && <button className="cd-icon-button" type="button" onClick={interrupt} aria-label={copy.stop} title={copy.stop}><Square className="size-4" fill="currentColor" /></button>}
-      {failed && phase === 'idle' && <button type="button" className="min-h-11 px-2 text-sm underline" disabled={disabled} onClick={() => void send(spoken)}>{copy.retry}</button>}
-      <LearningMicrophone key={generation} language={language} copy={copy} disabled={disabled && !playing}
-        onBusy={onBusy} onText={text => void send(text)} controls={mic} onStart={() => {
-          interrupt()
-          playback.prepare()
-        }} onCancel={endLoop} handsFree={continuous} voice onPhase={setPhase}
-        onLevel={value => orb.current?.style.setProperty('--level', String(value))} />
-      {continuous && <button type="button" className="cd-hangup" aria-label={fr ? 'Raccrocher' : 'End call'} title={fr ? 'Raccrocher' : 'End call'} onClick={hangUp}><PhoneOff className="size-5" /></button>}
-      {!continuous && state === 'idle' && !failed && <button type="button" disabled={disabled} onClick={beginCall} className="cd-handsfree"
-        title={fr ? 'Le micro se rouvre après chaque réponse' : 'Reopen the microphone after each answer'}>
-        <Phone className="size-4" />{fr ? 'Mains libres' : 'Hands-free'}
-      </button>}
+      <button type="button" className="cd-icon-button" aria-label={sideLabel} title={sideLabel}
+        disabled={!continuous && !cancel && (!answer || failed || state !== 'idle')}
+        aria-pressed={continuous ? muted : undefined} onClick={continuous ? toggleMute : cancel ? discardRecording : replay}>
+        {continuous ? (muted ? <MicOff /> : <Mic />) : cancel ? <X /> : <Volume2 />}
+      </button>
+      <button type="button" className="cd-icon-button cd-voice-main" aria-label={mainLabel} title={mainLabel}
+        disabled={state === 'idle' ? disabled || continuous : thinking && !playing && !spoken} onClick={primaryAction}>
+        {state === 'idle' && !continuous ? <Mic /> : <Square fill="currentColor" />}
+      </button>
+      <button type="button" className={continuous ? 'cd-icon-button cd-hangup' : 'cd-icon-button'} aria-label={callLabel}
+        title={callLabel} disabled={!continuous && (state !== 'idle' || disabled)} onClick={continuous ? hangUp : beginCall}>
+        {continuous ? <PhoneOff /> : <Phone />}
+      </button>
     </div>
   </section>
 }
@@ -214,7 +247,7 @@ function TextConversation({ language, copy, messages, question, onBusy, onChange
   const [sent, setSent] = useState('')
   useEffect(() => {
     if (thread.current) thread.current.scrollTop = thread.current.scrollHeight
-  }, [messages, thinking])
+  }, [messages, thinking, error])
   const send = async () => {
     if (busy || disabled || !question.trim()) return
     setSent(question)
@@ -238,8 +271,8 @@ function TextConversation({ language, copy, messages, question, onBusy, onChange
         {sent && <p className="cd-chat-user">{sent}</p>}
         <p role="status" className="flex items-center gap-2 text-sm text-[var(--cd-muted)]"><Loader2 className="size-4 animate-spin" />{copy.thinking}</p>
       </>}
+      {error}
     </div>
-    {error}
     <form className="cd-composer" onSubmit={event => { event.preventDefault(); void send() }}>
       <textarea ref={input} rows={2} maxLength={3000} aria-label={copy.ask} placeholder={copy.askPlaceholder}
         value={thinking ? '' : question} disabled={disabled || busy} onChange={event => onChange(event.target.value)}

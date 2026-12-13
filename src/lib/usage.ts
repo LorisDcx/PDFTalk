@@ -1,9 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getPlanLimits } from './plans'
 import { createAdminClient } from './supabase/admin'
-import { isSameUtcDay } from './utils'
+import { getPageBalance, isTrial, sameUtcMonth } from './page-balance'
 
-export const TRIAL_DAILY_LIMIT = 200
+export { TRIAL_DAILY_LIMIT } from './page-balance'
 export const TRIAL_DAILY_DOCS_LIMIT = 10
 
 export interface UsageCheckResult {
@@ -16,14 +16,6 @@ export interface UsageCheckResult {
   isInTrial?: boolean
   dailyUsage?: number
   dailyLimit?: number
-}
-
-function sameUtcMonth(a: Date, b: Date) {
-  return a.getUTCFullYear() === b.getUTCFullYear() && a.getUTCMonth() === b.getUTCMonth()
-}
-
-function isTrial(profile: { subscription_status: string | null; trial_end_at: string }, now: Date) {
-  return profile.subscription_status === 'trialing' && new Date(profile.trial_end_at) > now
 }
 
 export async function checkUserUsage(
@@ -46,42 +38,17 @@ export async function checkUserUsage(
     return { allowed: false, pagesRemaining: 0, pagesRequired, currentUsage: 0, limit: 0, error: 'profile_not_found' }
   }
 
-  const now = new Date()
-  const currentUsage = sameUtcMonth(new Date(profile.usage_reset_at), now)
-    ? profile.pages_processed_this_month || 0 : 0
-  const trial = isTrial(profile, now)
-
-  if (!trial && profile.subscription_status !== 'active') {
+  const { active, trial, monthly: currentUsage, used, limit, remaining: pagesRemaining } = getPageBalance(profile)
+  if (!active) {
     return { allowed: false, pagesRemaining: 0, pagesRequired, currentUsage, limit: 0, error: 'subscription_expired' }
   }
 
-  if (trial) {
-    const dailyUsage = isSameUtcDay(profile.trial_usage_reset_at, now)
-      ? profile.trial_pages_processed_today || 0 : 0
-    const pagesRemaining = Math.max(0, TRIAL_DAILY_LIMIT - dailyUsage)
-    return {
-      allowed: pagesRemaining >= pagesRequired,
-      pagesRemaining,
-      pagesRequired,
-      currentUsage,
-      limit: TRIAL_DAILY_LIMIT,
-      error: pagesRemaining >= pagesRequired ? undefined : 'daily_limit_reached',
-      isInTrial: true,
-      dailyUsage,
-      dailyLimit: TRIAL_DAILY_LIMIT,
-    }
-  }
-
-  const limit = getPlanLimits(profile.current_plan).pagesPerMonth
-  const pagesRemaining = Math.max(0, limit - currentUsage)
+  const allowed = pagesRemaining >= pagesRequired
   return {
-    allowed: pagesRemaining >= pagesRequired,
-    pagesRemaining,
-    pagesRequired,
-    currentUsage,
-    limit,
-    error: pagesRemaining >= pagesRequired ? undefined : 'insufficient_pages',
-    isInTrial: false,
+    allowed, pagesRemaining, pagesRequired, currentUsage, limit,
+    error: allowed ? undefined : trial ? 'daily_limit_reached' : 'insufficient_pages',
+    isInTrial: trial,
+    ...(trial ? { dailyUsage: used, dailyLimit: limit } : {}),
   }
 }
 

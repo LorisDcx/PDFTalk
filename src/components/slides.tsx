@@ -25,6 +25,7 @@ import {
   Languages
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useAuth } from '@/components/auth-provider'
 import { useLanguage, LANGUAGES } from '@/lib/i18n'
 import { useToast } from '@/components/ui/use-toast'
 import {
@@ -125,6 +126,7 @@ export function Slides({ documentId }: SlidesProps) {
   const [includeImages, setIncludeImages] = useState(true)
   const [presentationStyle, setPresentationStyle] = useState<'professional' | 'academic' | 'creative'>('professional')
   const { t, language } = useLanguage()
+  const { refreshProfile } = useAuth()
   const { toast } = useToast()
   
   const currentTheme = THEMES[theme]
@@ -182,8 +184,7 @@ export function Slides({ documentId }: SlidesProps) {
       const data = await response.json()
 
       if (!response.ok) {
-        // Handle quota errors
-        if (response.status === 403) {
+        if (['daily_limit_reached', 'insufficient_pages', 'quota_exceeded'].includes(data.code)) {
           toast({
             title: t('insufficientPages'),
             description: data.error,
@@ -195,6 +196,7 @@ export function Slides({ documentId }: SlidesProps) {
         throw new Error(data.error || 'Failed to generate slides')
       }
 
+      void refreshProfile().catch(() => undefined)
       setSlides(data.slides)
       setPresentationTitle(data.title)
       setCurrentIndex(0)

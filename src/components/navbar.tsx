@@ -12,6 +12,7 @@ import { Avatar, AvatarFallback } from './ui/avatar'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu'
 import { LanguageSelector } from './language-selector'
 import { TrialCountdown } from './trial-countdown'
+import { HeaderUsage } from './header-usage'
 import { useLanguage } from '@/lib/i18n'
 import { pdfHubPath } from '@/lib/pdf-tool-locales'
 import { studyPdfPath, type StudyPdfLocale } from '@/lib/study-pdf-locales'
@@ -214,7 +215,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
 
   return <header ref={headerRef} dir={rtl ? 'rtl' : 'ltr'} className="sticky top-0 z-50 border-b border-[var(--cd-line)] bg-[var(--cd-paper)]/95 backdrop-blur-xl">
     <div className={`mx-auto flex min-h-[4.5rem] ${workspaceHeader ? 'w-full max-w-[1800px]' : 'max-w-[1280px]'} items-center gap-3 px-4 sm:px-6 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:gap-6 xl:px-8`}>
-      <Link href={workspaceHeader ? '/dashboard' : home} onClick={closeMenu} className="inline-flex min-h-11 w-fit shrink-0 items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)]" aria-label="CramDesk">
+      <Link href={workspaceHeader ? '/dashboard' : home} onClick={closeMenu} className={`inline-flex min-h-11 w-fit shrink-0 items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)] ${workspaceHeader ? '[&>span]:max-[479px]:hidden' : ''}`} aria-label="CramDesk">
         <Image src="/flame-logo.png" width={40} height={40} alt="" className="size-8 sm:size-10" />
         <span dir="ltr" className="font-editorial whitespace-nowrap text-[1.4rem] leading-none tracking-[-.045em] text-[var(--cd-ink)] sm:text-[1.65rem]">CramDesk<span className="text-[var(--cd-brand)]">.</span></span>
       </Link>
@@ -228,6 +229,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
       </nav>
 
       <div className="ms-auto flex shrink-0 items-center justify-end gap-2 xl:ms-0">
+        {workspaceHeader && profile && <HeaderUsage profile={profile} />}
         <div className="hidden xl:block"><LanguageSelector currentLocale={publicLocale} label={c.language} /></div>
         {user ? <>
           {!workspaceHeader && profile?.subscription_status !== 'active' && <div className="hidden xl:block [&>button]:min-h-11 [&>button]:whitespace-nowrap"><TrialCountdown /></div>}

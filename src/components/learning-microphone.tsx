@@ -16,6 +16,7 @@ const worklet = `class VoiceCapture extends AudioWorkletProcessor {
 } registerProcessor('voice-capture', VoiceCapture);`
 
 export type MicPhase = 'idle' | 'permission' | 'recording' | 'transcribing'
+export type VoiceControls = { start: () => void; finish: () => void }
 type MicrophoneProps = {
   language: string
   copy: LearningCopy
@@ -25,17 +26,21 @@ type MicrophoneProps = {
   onPhase?: (phase: MicPhase) => void
   onLevel?: (level: number) => void
   voice?: boolean
-  controls?: Ref<{ start: () => void }>
+  controls?: Ref<VoiceControls>
+  onSeconds?: (seconds: number) => void
+  onError?: (error: string | null) => void
   onStart?: () => void
   onCancel?: () => void
   handsFree?: boolean
 }
 
-export function LearningMicrophone({ language, copy, disabled, onText, onBusy, voice = false, onPhase, onLevel, controls, onStart, onCancel, handsFree }: MicrophoneProps) {
+export function LearningMicrophone({ language, copy, disabled, onText, onBusy, voice = false, onPhase, onLevel, controls, onSeconds, onError, onStart, onCancel, handsFree }: MicrophoneProps) {
   const [state, setState] = useState<MicPhase>('idle')
   useEffect(() => { onPhase?.(state) }, [state, onPhase])
   const [seconds, setSeconds] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  useEffect(() => { onSeconds?.(seconds) }, [onSeconds, seconds])
+  useEffect(() => { onError?.(error) }, [onError, error])
   const capture = useRef<Capture | null>(null)
   const busy = useRef(false)
   const alive = useRef(true)
@@ -147,10 +152,12 @@ export function LearningMicrophone({ language, copy, disabled, onText, onBusy, v
       if (alive.current) { onCancel?.(); setState('idle'); onBusy(false); setError(reason instanceof DOMException && ['NotAllowedError', 'PermissionDeniedError'].includes(reason.name) ? copy.micDenied : copy.micError) }
     }
   }
-  useImperativeHandle(controls, () => ({ start: () => void start() }))
+  useImperativeHandle(controls, () => ({ start: () => void start(), finish: () => void finish() }))
+  // The voice panel owns its three controls. Dictation has its own inline UI.
+  if (voice) return null
   const recording = state === 'recording'
-  const label = recording ? (voice ? copy.send : copy.micStop)
-    : state === 'permission' ? copy.micPermission : state === 'transcribing' ? copy.micLoading : voice ? copy.speak : copy.micStart
+  const label = recording ? copy.micStop
+    : state === 'permission' ? copy.micPermission : state === 'transcribing' ? copy.micLoading : copy.micStart
   return <div className="cd-mic">
     <button type="button" className="cd-icon-button" aria-label={label} title={label} aria-pressed={recording}
       disabled={!recording && (disabled || state !== 'idle')} onClick={() => recording ? void finish() : void start()}>
@@ -160,7 +167,7 @@ export function LearningMicrophone({ language, copy, disabled, onText, onBusy, v
       <span className="tabular-nums text-sm">{seconds} s</span>
       <button type="button" className="cd-icon-button" aria-label={copy.micCancel} title={copy.micCancel} onClick={() => void finish(true)}><X className="size-5" /></button>
     </>}
-    {state !== 'idle' && !voice && <span className="sr-only" role="status">{recording ? copy.micRecording : label}</span>}
+    {state !== 'idle' && <span className="sr-only" role="status">{recording ? copy.micRecording : label}</span>}
     {error && <p role="alert" className="w-full text-sm text-red-800">{error}</p>}
   </div>
 }

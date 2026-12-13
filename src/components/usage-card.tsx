@@ -4,7 +4,8 @@ import Link from 'next/link'
 import { ArrowUpRight, Gauge } from 'lucide-react'
 import { useAuth } from './auth-provider'
 import { getPlanLimits } from '@/lib/plans'
-import { getTrialDaysRemaining, isSameUtcDay, isTrialExpired } from '@/lib/utils'
+import { getTrialDaysRemaining } from '@/lib/utils'
+import { getPageBalance } from '@/lib/page-balance'
 import { useLanguage } from '@/lib/i18n'
 
 export function UsageCard() {
@@ -13,19 +14,12 @@ export function UsageCard() {
 
   if (!profile) return null
   const fr = language === 'fr'
-  const trial = profile.subscription_status === 'trialing'
+  const { trial, active, used: usage, limit } = getPageBalance(profile)
   const plan = getPlanLimits(profile.current_plan)
-  const date = new Date(profile.usage_reset_at)
-  const now = new Date()
-  const currentMonth = date.getUTCMonth() === now.getUTCMonth() && date.getUTCFullYear() === now.getUTCFullYear()
-  const usage = trial
-    ? isSameUtcDay(profile.trial_usage_reset_at) ? profile.trial_pages_processed_today : 0
-    : currentMonth ? profile.pages_processed_this_month : 0
-  const limit = trial ? 200 : plan.pagesPerMonth
   const remaining = getTrialDaysRemaining(profile.trial_end_at)
   const period = t(trial ? 'pagesToday' : 'pagesThisMonth')
   const format = new Intl.NumberFormat(language)
-  const expired = trial && isTrialExpired(profile.trial_end_at)
+  const expired = profile.subscription_status === 'trialing' && !active
   const reached = usage >= limit
   const warning = trial
     ? fr ? reached ? 'Limite du jour atteinte' : 'Limite du jour bientôt atteinte'
@@ -33,7 +27,7 @@ export function UsageCard() {
     : t(reached ? 'monthlyLimitReached' : 'monthlyLimitAlmostReached')
 
   return <aside className="cd-energy" aria-label={period}>
-    {expired || (!trial && profile.subscription_status !== 'active')
+    {!active
       ? <span>{expired ? t('trialExpired') : t('manageSubscription')}</span>
       : <>
         <strong className="inline-flex items-center gap-2 text-[var(--cd-ink)]">
