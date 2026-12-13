@@ -11,7 +11,7 @@ export function LearningAudio({ text, summary, language, copy, onUsage }: { text
   const fr = language === 'fr'
   const [expanded, setExpanded] = useState(false)
   const [mode, setMode] = useState<'lesson' | 'summary'>('lesson')
-  const [voice, setVoice] = useState<'marin' | 'cedar' | 'coral'>('marin')
+  const [voice, setVoice] = useState<'marin' | 'cedar' | 'coral'>('cedar')
   const [urls, setUrls] = useState<Record<string, string>>({})
   const url = urls[mode] || null
   const urlsRef = useRef(urls)

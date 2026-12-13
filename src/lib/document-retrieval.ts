@@ -87,3 +87,43 @@ export function selectDocumentContext(content: string, question: string, maxChar
     })
     .join('\n\n')}`
 }
+
+type CourseStep = { title: string; objective: string; endPage?: number }
+
+// A topic search may miss an entire chapter. Plan in source order and zoom in
+// on the pages assigned to each lesson, without increasing the number of calls.
+export function wholeCourseContext(content: string, steps?: CourseStep[], index = 0) {
+  const budget = steps ? 24000 : 36000
+  if (content.length <= budget) return content
+  const pages = pageMarkers(content)
+  const preamble = content.slice(0, Math.min(500, pages[0]?.start ?? 0))
+  const step = steps?.[index]
+  let selected = content
+  let related = ''
+  if (steps && step) {
+    const boundaries = steps.map(item => pages.findIndex(page => page.page === item.endPage) + 1)
+    const valid = boundaries.at(-1) === pages.length && boundaries.every((end, i) => end > (boundaries[i - 1] ?? 0))
+    if (valid) {
+      selected = preamble + content.slice(pages[boundaries[index - 1] ?? 0].start, pages[boundaries[index]]?.start)
+    } else {
+      const offset = (i: number) => pages.length >= steps.length
+        ? (pages[Math.floor(i * pages.length / steps.length)]?.start ?? content.length)
+        : Math.floor(i * content.length / steps.length)
+      selected = preamble + content.slice(offset(index), offset(index + 1))
+      related = '\n\nRelated excerpts:\n' + selectDocumentContext(content, `${step.title} ${step.objective}`, 6000).slice(0, 6600)
+    }
+  }
+  const available = budget - related.length
+  if (selected.length <= available) return selected + related
+  const markers = pageMarkers(selected)
+  const size = Math.floor((available - preamble.length - 150) / markers.length) - 6
+  if (!markers.length || size < 48) return sampleDocumentSections(selected, available - 600) + related
+  const excerpts = markers.map(({ start }, i) => {
+    const page = selected.slice(start, markers[i + 1]?.start).trim()
+    if (page.length <= size) return page
+    const part = Math.floor((size - 10) / 3)
+    const mid = Math.floor((page.length - part) / 2)
+    return page.slice(0, part) + ' … ' + page.slice(mid, mid + part) + ' … ' + page.slice(-part)
+  })
+  return preamble + 'Ordered page excerpts. Explain that details may be missing.\n' + excerpts.join('\n\n') + related
+}

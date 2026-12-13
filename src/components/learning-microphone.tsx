@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Mic, Square, X } from 'lucide-react'
-import { encodeVoiceWav, maxVoiceSeconds } from '@/lib/learning-voice'
+import { encodeVoiceWav, maxVoiceSeconds, trimVoiceSilence } from '@/lib/learning-voice'
+import { prepareLocalSpeech, startLocalSpeech } from '@/lib/learning-local-voice'
 import { learningError, type LearningCopy } from '@/lib/learning-copy'
 
-type Capture = { context: AudioContext; stream: MediaStream; node: AudioWorkletNode; source: MediaStreamAudioSourceNode; chunks: Float32Array[]; samples: number }
+type Capture = { local: ReturnType<typeof startLocalSpeech>; context: AudioContext; stream: MediaStream; node: AudioWorkletNode; source: MediaStreamAudioSourceNode; chunks: Float32Array[]; samples: number }
 const worklet = `class VoiceCapture extends AudioWorkletProcessor {
   constructor() { super(); this.chunk = new Float32Array(2048); this.offset = 0; }
   process(inputs) { const audio = inputs[0]?.[0]; if (audio) for (const value of audio) {
@@ -16,6 +17,7 @@ const worklet = `class VoiceCapture extends AudioWorkletProcessor {
 
 export type MicPhase = 'idle' | 'permission' | 'recording' | 'transcribing'
 type MicrophoneProps = {
+  language: string
   copy: LearningCopy
   disabled: boolean
   onBusy: (busy: boolean) => void
@@ -25,7 +27,7 @@ type MicrophoneProps = {
   voice?: boolean
 }
 
-export function LearningMicrophone({ copy, disabled, onText, onBusy, voice = false, onPhase, onLevel }: MicrophoneProps) {
+export function LearningMicrophone({ language, copy, disabled, onText, onBusy, voice = false, onPhase, onLevel }: MicrophoneProps) {
   const [state, setState] = useState<MicPhase>('idle')
   useEffect(() => { onPhase?.(state) }, [state, onPhase])
   const [seconds, setSeconds] = useState(0)
@@ -41,7 +43,10 @@ export function LearningMicrophone({ copy, disabled, onText, onBusy, voice = fal
     onBusy(false)
     if (timer.current) clearInterval(timer.current)
     controller.current?.abort()
-    if (capture.current) stopTracks(capture.current)
+    if (capture.current) {
+      capture.current.local?.cancel()
+      stopTracks(capture.current)
+    }
   } }, [onBusy])
 
   const finish = async (cancel = false) => {
@@ -49,6 +54,8 @@ export function LearningMicrophone({ copy, disabled, onText, onBusy, voice = fal
     if (!value) return
     capture.current = null
     if (timer.current) clearInterval(timer.current)
+    if (cancel) value.local?.cancel()
+    const localText = cancel ? null : value.local?.finish()
     stopTracks(value)
     onLevel?.(0)
     if (cancel) { busy.current = false; setState('idle'); onBusy(false); return }
@@ -56,12 +63,16 @@ export function LearningMicrophone({ copy, disabled, onText, onBusy, voice = fal
     const samples = new Float32Array(value.samples)
     let offset = 0
     for (const chunk of value.chunks) { samples.set(chunk, offset); offset += chunk.length }
-    const energy = samples.reduce((total, sample) => total + sample * sample, 0) / Math.max(1, samples.length)
+    const trimmed = trimVoiceSilence(samples, value.context.sampleRate)
+    const energy = trimmed.reduce((total, sample) => total + sample * sample, 0) / Math.max(1, trimmed.length)
     const abort = new AbortController()
     controller.current = abort
     try {
-      if (samples.length < value.context.sampleRate / 4 || energy < 0.000009) { setError(copy.micEmpty); return }
-      const response = await fetch('/api/learn/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: encodeVoiceWav(samples, value.context.sampleRate), signal: abort.signal })
+      if (trimmed.length < value.context.sampleRate / 4 || energy < 0.000009) { setError(copy.micEmpty); return }
+      const transcript = await localText
+      if (!alive.current || abort.signal.aborted) return
+      if (transcript && transcript.length <= 3000) { onText(transcript); return }
+      const response = await fetch('/api/learn/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: encodeVoiceWav(trimmed, value.context.sampleRate), signal: abort.signal })
       const result = await response.json()
       if (!alive.current) return
       if (!response.ok) { setError(learningError(result.code, copy)); return }
@@ -80,6 +91,7 @@ export function LearningMicrophone({ copy, disabled, onText, onBusy, voice = fal
     let stream: MediaStream | null = null
     let context: AudioContext | null = null
     try {
+      const local = prepareLocalSpeech(language)
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
       if (!alive.current) { stream.getTracks().forEach(track => track.stop()); return }
       context = new AudioContext({ sampleRate: 24000 })
@@ -87,9 +99,11 @@ export function LearningMicrophone({ copy, disabled, onText, onBusy, voice = fal
       const url = URL.createObjectURL(new Blob([worklet], { type: 'text/javascript' }))
       try { await context.audioWorklet.addModule(url) } finally { URL.revokeObjectURL(url) }
       if (!alive.current) { stream.getTracks().forEach(track => track.stop()); void context.close(); return }
+      const engine = await local
+      if (!alive.current) { stream.getTracks().forEach(track => track.stop()); void context.close(); return }
       const source = context.createMediaStreamSource(stream)
       const node = new AudioWorkletNode(context, 'voice-capture')
-      const value: Capture = { context, stream, node, source, chunks: [], samples: 0 }
+      const value: Capture = { local: startLocalSpeech(engine, stream.getAudioTracks()[0]), context, stream, node, source, chunks: [], samples: 0 }
       capture.current = value
       let voicedSamples = 0
       let quietSamples = 0

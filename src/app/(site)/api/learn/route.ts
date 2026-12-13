@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createTextCompletion } from '@/lib/openai'
 import { selectTutorProfile } from '@/lib/chat-tutor'
-import { learningRequestSchema, learningPlanSchema, learningLessonSchema, learningFeedbackSchema, buildLearningPrompt } from '@/lib/learning'
+import { learningRequestSchema, learningPlanSchema, learningLessonSchema, learningFeedbackSchema, buildLearningPrompt, wholeDocument } from '@/lib/learning'
 import { checkLearningAccess, chargeLearningGeneration } from '@/lib/learning-access'
 import { getDocumentContextWithStatus } from '@/lib/document-context'
-import { selectDocumentContext, verifySourceQuote } from '@/lib/document-retrieval'
+import { selectDocumentContext, verifySourceQuote, wholeCourseContext } from '@/lib/document-retrieval'
 import { studyLanguageNames } from '@/lib/study-language'
 import { formatChatAnswer, isRenderableChatAnswer } from '@/lib/chat-answer-format'
 import { learningCost, learningTokenLimit } from '@/lib/learning-cost'
-import { reserveIncludedCoaching } from '@/lib/learning-coaching'
+import { speakLesson } from '@/lib/learning-speech'
+import { reserveIncludedCoaching, reserveTutorVoice } from '@/lib/learning-coaching'
 import { isCourseQuestion } from '@/lib/course-question-quality'
 
 export const maxDuration = 90
@@ -32,14 +33,22 @@ export async function POST(request: NextRequest) {
       fullSource = result.content
     }
     const theme = input.action === 'plan' ? input.profile.topic : input.action === 'lesson' ? input.plan.steps[input.stepIndex].title : `${input.step.title} ${input.question}`
-    const source = fullSource ? selectDocumentContext(fullSource, `${input.profile.topic} ${theme}`, input.action === 'coach' ? 6000 : 24000) : null
+    const spoken = input.action === 'coach' && input.mode === 'question' && input.spoken === true
+    const source = !fullSource ? null
+      : wholeDocument(input) && input.action !== 'coach'
+        ? input.action === 'plan' ? wholeCourseContext(fullSource) : wholeCourseContext(fullSource, input.plan.steps, input.stepIndex)
+        : selectDocumentContext(fullSource, `${input.profile.topic} ${input.profile.goal} ${theme}`, input.action === 'coach' ? 6000 : 24000)
     const allowance = input.action === 'coach' ? await reserveIncludedCoaching(access.user.id) : null
     if (allowance?.code) return NextResponse.json(allowance, { status: allowance.code === 'learning_daily_limit' ? 429 : allowance.code === 'subscription_expired' ? 403 : 503 })
-    const modelInput = input.action === 'coach' ? { ...input, lesson: { ...input.lesson, content: input.lesson.content.slice(0, 9000) }, history: input.history.map(message => ({ ...message, content: message.content.slice(0, 1600) })) } : input
+    const modelInput = input.action !== 'coach' ? input : {
+      profile: input.profile, step: input.step, mode: input.mode, question: input.question,
+      lesson: { content: input.lesson.content.slice(0, spoken ? 5000 : 9000), questions: input.lesson.questions },
+      history: input.history.map(({ role, content }) => ({ role, content: content.slice(0, spoken ? 520 : 1600) })),
+    }
     const task = input.action === 'plan' ? 'learningPlan' : input.action === 'lesson' ? 'learningLesson'
       : selectTutorProfile(input.question, `${input.profile.topic} ${input.lesson.content}`).task === 'exercise' ? 'exercise' : 'learningCoach'
     const response = await createTextCompletion(task, {
-      max_completion_tokens: learningTokenLimit[input.action],
+      max_completion_tokens: spoken && task === 'learningCoach' ? 1100 : learningTokenLimit[input.action],
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: buildLearningPrompt(input, studyLanguageNames[input.language], source) },
@@ -67,7 +76,25 @@ export async function POST(request: NextRequest) {
       const feedback = learningFeedbackSchema.parse(result)
       const answer = formatChatAnswer(feedback.answer)
       if (!answer || !isRenderableChatAnswer(answer)) throw new Error('Invalid feedback formatting')
-      data = { ...feedback, answer, mastered: input.mode === 'evaluate' && feedback.mastered }
+      // Only synthesize a bounded tutor reply. A failed voice must never
+      // discard a successful text turn or trigger the paid lesson audio flow.
+      let audio: string | undefined
+      let fallback: 'limit' | 'unavailable' | undefined
+      if (spoken && input.synthesize) {
+        fallback = 'unavailable'
+        if (answer.length <= 420 && !request.signal.aborted) {
+          const slot = await reserveTutorVoice(access.user.id)
+          if (slot.code === 'voice_daily_limit') fallback = 'limit'
+          if (!slot.code) {
+            try {
+              const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)])
+              const wav = await speakLesson(answer, 'cedar', studyLanguageNames[input.language], signal, true)
+              if (wav.byteLength) { audio = Buffer.from(wav).toString('base64'); fallback = undefined }
+            } catch { console.warn('Tutor voice unavailable, using device playback') }
+          }
+        }
+      }
+      data = { ...feedback, answer, audio, fallback, mastered: input.mode === 'evaluate' && feedback.mastered }
     }
     const failure = input.action === 'coach' ? null : await chargeLearningGeneration(access)
     if (failure) return failure

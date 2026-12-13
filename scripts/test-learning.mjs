@@ -71,6 +71,7 @@ let denied = null, documentResult = { content: '[[PAGE 2]] The derivative descri
 let chargeFailure = null, modelResult = { plan }, modelCalls = 0, charges = 0, speechCalls = 0, speechEmpty = false, transcriptionCalls = 0, transcript = 'Explain the derivative'
 let coachingCode = null
 const access = { response: null, supabase: {}, user: { id: 'learner' } }
+let voiceCode = null, completion
 const modules = {
   'next/server': { NextResponse: Response },
   '@/lib/learning': learning,
@@ -78,7 +79,7 @@ const modules = {
   '@/lib/course-question-quality': quality,
   '@/lib/chat-tutor': tutor,
   '@/lib/learning-speech': { speechModel: 'gpt-realtime-2.1-mini', speakLesson: async () => { speechCalls++; return speechEmpty ? new Uint8Array() : new Uint8Array([1, 2, 3]) } },
-  '@/lib/learning-coaching': { reserveDictation: async () => ({ code: coachingCode }), reserveIncludedCoaching: async () => ({ code: coachingCode, limit: 20, remaining: coachingCode ? 0 : 19, resetAt: '2026-10-03T00:00:00.000Z' }) },
+  '@/lib/learning-coaching': { reserveTutorVoice: async () => ({ code: voiceCode }), reserveDictation: async () => ({ code: coachingCode }), reserveIncludedCoaching: async () => ({ code: coachingCode, limit: 20, remaining: coachingCode ? 0 : 19, resetAt: '2026-10-03T00:00:00.000Z' }) },
   '@/lib/learning-voice': voice,
   '@/lib/learning-access': {
     checkLearningAccess: async pages => { assert.ok(Object.values(costs.learningCost).includes(pages)); return denied ? { response: Response.json({ code: denied }, { status: 403 }) } : { ...access, pages } },
@@ -89,7 +90,7 @@ const modules = {
   '@/lib/study-language': { studyLanguageNames: { fr: 'French', en: 'English' } },
   '@/lib/chat-answer-format': formatting,
   '@/lib/openai': {
-    createTextCompletion: async task => { assert.ok(['learningPlan', 'learningLesson', 'learningCoach', 'exercise'].includes(task)); modelCalls++; return { choices: [{ message: { content: JSON.stringify(modelResult) } }] } },
+    createTextCompletion: async (task, payload) => { completion = payload; assert.ok(['learningPlan', 'learningLesson', 'learningCoach', 'exercise'].includes(task)); modelCalls++; return { choices: [{ message: { content: JSON.stringify(modelResult) } }] } },
     openai: {
     audio: { transcriptions: { create: async input => { assert.equal(input.model, 'gpt-transcribe'); transcriptionCalls++; return { text: transcript } } } },
   } },
@@ -98,7 +99,7 @@ const require = createRequire(import.meta.url)
 function loadModule(path) {
   const js = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const exports = {}
-  vm.runInNewContext(js, { exports, require: name => modules[name] || require(name), Response, File, process: { env: {} }, console: { error() {}, info() {} } })
+  vm.runInNewContext(js, { exports, require: name => modules[name] || require(name), Response, File, AbortSignal, Buffer, process: { env: {} }, console: { error() {}, info() {} } })
   return exports
 }
 const loadRoute = path => loadModule(path).POST
@@ -214,4 +215,47 @@ for (const pages of Object.values(costs.learningCost)) {
   assert.equal(await realAccess.chargeLearningGeneration(allowed), null)
   assert.equal(chargedPages, pages === 0 ? -1 : pages)
 }
+coachingCode = null
+chargeFailure = null
+const blank = { scope: 'document', knowledge: '', level: 'beginner' }
+const pdfPlan = { ...base, documentId, profile: blank, action: 'plan' }
+assert.equal((await POST(request({ ...pdfPlan, documentId: null }))).status, 400)
+assert.equal((await POST(request({ ...pdfPlan, profile: { ...blank, scope: 'focus' } }))).status, 400)
+const source = Array.from({ length: 50 }, (_, i) => '[[PAGE ' + (i + 1) + ']] ' + 'Study the concept. '.repeat(150) + 'End' + (i + 1)).join('\n')
+documentResult = { content: source, code: null }
+modelResult = plan
+assert.equal((await POST(request(pdfPlan))).status, 200)
+assert.match(completion.messages[0].content, /WHOLE PDF/)
+assert.equal(completion.messages[0].content.match(/\[\[PAGE /g).length, 50)
+assert.match(completion.messages[0].content, /End50/)
+assert.ok(retrieval.wholeCourseContext(source).length <= 36000)
+assert.equal((await POST(request({ ...pdfPlan, profile: { ...blank, scope: 'focus', topic: 'Derivatives' } }))).status, 200)
+assert.doesNotMatch(completion.messages[0].content, /WHOLE PDF/)
+const mapped = plan.steps.map((item, i) => ({ ...item, endPage: [15, 30, 50][i] }))
+const middle = retrieval.wholeCourseContext(source, mapped, 1)
+assert.ok(middle.includes('[[PAGE 16]]') && middle.includes('[[PAGE 30]]') && !middle.includes('[[PAGE 31]]'))
+assert.match(retrieval.wholeCourseContext(source, plan.steps, 2), /End50/)
+const spokenTurn = { ...coachInput, spoken: true, synthesize: true }
+modelResult = { answer: 'The rate is constant.', mastered: false }
+speechEmpty = false
+const beforeVoice = charges
+const spokenReply = await (await POST(request(spokenTurn))).json()
+assert.equal(spokenReply.audio, 'AQID')
+assert.equal(spokenReply.pagesUsed, 0)
+assert.doesNotMatch(completion.messages[1].content, /audioSummary|narration|sourceQuote/)
+const beforeFallback = speechCalls
+voiceCode = 'voice_daily_limit'
+assert.equal((await (await POST(request(spokenTurn))).json()).fallback, 'limit')
+voiceCode = 'service_unavailable'
+assert.equal((await (await POST(request(spokenTurn))).json()).fallback, 'unavailable')
+voiceCode = null
+assert.equal((await (await POST(request({ ...spokenTurn, synthesize: false }))).json()).audio, undefined)
+assert.equal(speechCalls, beforeFallback)
+assert.equal(charges, beforeVoice)
+const recording = new Float32Array(24000 * 5)
+recording.fill(0.1, 24000, 48000)
+recording.fill(0.1, 72000, 96000)
+assert.equal(voice.trimVoiceSilence(recording, 24000).length, 24000 * 3.5)
+assert.equal(voice.trimVoiceSilence(new Float32Array(24000), 24000).length, 0)
+assert.equal(voice.tutorVoice([{ name: 'Guy', lang: 'en-US' }, { name: 'Paul', lang: 'fr-FR' }, { name: 'Henri Natural', lang: 'fr-FR' }], 'fr').name, 'Henri Natural')
 console.log('Learning validation, access, verified sources, feedback, quota failures and speech passed (mocked services).')

@@ -136,7 +136,7 @@ export default function SignupClient() {
 
       <div className="mb-3">
         <h1 className={authTitleClass}>{pendingDoc ? t('createYourAccount') : t('createMyAccount')}</h1>
-        <p className="mt-1 text-base leading-6 text-[var(--cd-muted)]">{pendingDoc ? t('signupToSeeAnalysis') : t('trialDescription')}</p>
+        <p className="mt-1 text-base leading-6 text-[var(--cd-muted)]">{pendingDoc && <>{t('signupToSeeAnalysis')} </>}{t('trialDescription')}</p>
       </div>
 
       <form onSubmit={handleSignup} className="space-y-2.5">

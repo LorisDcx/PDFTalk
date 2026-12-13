@@ -33,3 +33,43 @@ export function spokenText(markdown: string) {
   return markdown.replace(/```[\s\S]*?```/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[#*_`>]/g, '').trim()
 }
+
+const voiceLocales: Record<string, [string, RegExp]> = {
+  fr: ['fr-FR', /henri|rémi|remi|thomas|paul|mathieu|antoine/i],
+  en: ['en-US', /andrew|brian|guy|ryan|aaron|daniel|alex|evan|oliver|\bmale\b/i],
+  de: ['de-DE', /conrad|killian|markus|stefan|yannick/i],
+  es: ['es-MX', /jorge|alvaro|álvaro|diego|pablo|juan|raul/i],
+  it: ['it-IT', /diego|gianni|luca|cosimo/i],
+  pt: ['pt-BR', /antonio|antônio|daniel|felipe/i],
+  zh: ['zh-CN', /yunxi|yunjian|yunyang|kangkang|li-mu/i],
+  ja: ['ja-JP', /keita|naoki|ichiro|otoya|takumi/i],
+  ar: ['ar-SA', /hamed|shakir|naayf|maged|omar/i],
+}
+
+export function speechLocale(language: string) { return voiceLocales[language]?.[0] || language }
+
+export function tutorVoice(voices: SpeechSynthesisVoice[], language: string) {
+  const preferred = voiceLocales[language]
+  if (!preferred) return
+  const score = (voice: SpeechSynthesisVoice) =>
+    (/natural|neural|premium|enhanced|multilingual/i.test(voice.name) ? 8 : 0) +
+    (preferred[1].test(voice.name) ? 5 : 0) +
+    (voice.lang.replace('_', '-') === preferred[0] ? 2 : 0) + (voice.default ? 1 : 0)
+  return voices.filter(v => v.lang.split(/[-_]/)[0].toLowerCase() === language)
+    .sort((a, b) => score(b) - score(a))[0]
+}
+
+// Retain quiet syllables on either edge, and every pause within the question.
+export function trimVoiceSilence(samples: Float32Array, rate: number) {
+  const windowSize = Math.round(rate * 0.02)
+  let first = -1, last = 0
+  for (let i = 0; i < samples.length; i += windowSize) {
+    const end = Math.min(samples.length, i + windowSize)
+    let energy = 0
+    for (let j = i; j < end; j++) energy += samples[j] ** 2
+    if (energy / (end - i) < 0.000009) continue
+    if (first < 0) first = i
+    last = end
+  }
+  return first === -1 ? samples.subarray(0, 0) : samples.subarray(Math.max(0, first - rate / 4), last + rate / 4)
+}

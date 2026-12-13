@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { ArrowRight, BookOpen } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { learningControls } from '@/lib/learning-controls'
 import { courseHeading } from '@/lib/learning-presentation'
 import { listCourses, type SavedCourse } from '@/lib/learning-history'
 import { useLanguage } from '@/lib/i18n'
@@ -12,7 +13,7 @@ export function LearningLibrary({ userId, initiallyOpen, onDismiss, onSelect }: 
 }) {
   const { language } = useLanguage()
   const fr = language === 'fr'
-  const title = fr ? 'Mes parcours' : 'My courses'
+  const title = learningControls[language].library
   const [open, setOpen] = useState(initiallyOpen)
   const [library, setLibrary] = useState<ReturnType<typeof listCourses> | null>(null)
   function load() {
@@ -20,7 +21,7 @@ export function LearningLibrary({ userId, initiallyOpen, onDismiss, onSelect }: 
     catch { setLibrary({ courses: [], failed: true }) }
   }
   return <Dialog open={open} onOpenChange={value => { setOpen(value); if (!value) onDismiss() }}>
-    <DialogTrigger className="cd-outline gap-2"><BookOpen className="size-4" />{title}</DialogTrigger>
+    <DialogTrigger className="cd-outline gap-2"><BookOpen aria-hidden="true" className="size-4" /><span>{title}</span></DialogTrigger>
     <DialogContent onOpenAutoFocus={load} closeLabel={fr ? 'Fermer' : 'Close'} className="max-h-[85dvh] w-[min(94vw,36rem)] overflow-y-auto rounded-2xl bg-white">
       <DialogHeader>
         <DialogTitle className="text-xl">{title}</DialogTitle>

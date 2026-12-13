@@ -2,6 +2,7 @@
 
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
+import { learningControls } from '@/lib/learning-controls'
 import { learningCost } from '@/lib/learning-cost'
 import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, Download, Loader2, MessageCircle, Plus } from 'lucide-react'
 import { Markdown } from './learning-markdown'
@@ -28,11 +29,14 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   const { language } = useLanguage()
   const { refreshProfile } = useAuth()
   const copy = learningCopy[language === 'fr' ? 'fr' : 'en']
+  const controls = learningControls[language]
   const sourceKey = courseKey(userId, documentId, language)
   const [storageKey, setStorageKey] = useState('')
   const [session, setSession] = useState<LearningSession | null>(null)
-  const initialProfile: LearningProfile = { topic: documentName?.replace(/\.pdf$/i, '').replace(/_/g, ' ').slice(0, 500) || '', goal: '', knowledge: '', level: 'beginner' }
+  const initialProfile: LearningProfile = { topic: '', goal: '', knowledge: '', level: 'beginner', ...(documentId ? { scope: 'document' as const } : {}) }
   const [profile, setProfile] = useState(initialProfile)
+  const wholePdf = !!documentId && profile.scope === 'document'
+  const canCreate = wholePdf || (!!profile.topic.trim() && (!!documentId || !!profile.goal.trim()))
   const [ready, setReady] = useState(false)
   const [editing, setEditing] = useState(startNew)
   const initialEdit = useRef(startNew)
@@ -132,10 +136,12 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
   }
 
   const createPlan = async () => {
-    const data = await request({ action: 'plan', documentId, language, profile })
+    if (!canCreate) return
+    const selected = wholePdf ? { ...profile, topic: '', goal: '' } : profile
+    const data = await request({ action: 'plan', documentId, language, profile: selected })
     if (!data) return
     setStorageKey(`${sourceKey}:${crypto.randomUUID()}`)
-    setSession({ version: 1, profile, plan: data.plan, activeStep: 0, lessons: {}, completed: [], conversations: {}, answers: {}, adaptation: '', assessments: {} })
+    setSession({ version: 1, profile: selected, plan: data.plan, activeStep: 0, lessons: {}, completed: [], conversations: {}, answers: {}, adaptation: '', assessments: {} })
     setQuestion('')
     setEditing(false)
     onResume?.()
@@ -146,13 +152,13 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     if (!data) return
     setSession(previous => previous ? { ...previous, lessons: { ...previous.lessons, [previous.activeStep]: data.lesson } } : previous)
   }
-  const coach = async (mode: 'question' | 'evaluate', message?: string): Promise<string | null> => {
+  const coach = async (mode: 'question' | 'evaluate', message?: string, voice?: 'device' | 'cedar') => {
     if (!session || !lesson || (mode === 'evaluate' && !canEvaluate)) return null
     const content = mode === 'evaluate' ? numberedAnswers(answers) : message
     if (!content?.trim()) return null
     const history = (session.conversations[session.activeStep] || []).slice(-4)
     setCoachMode(mode)
-    const data = await request({ action: 'coach', documentId, language, profile: session.profile, step: session.plan.steps[session.activeStep], lesson: session.lessons[session.activeStep], question: content, mode, history })
+    const data = await request({ action: 'coach', documentId, language, profile: session.profile, step: session.plan.steps[session.activeStep], lesson: session.lessons[session.activeStep], question: content, mode, history, spoken: !!voice, synthesize: voice === 'cedar' })
     if (!data) return null
     setSession(previous => {
       if (!previous) return previous
@@ -165,7 +171,7 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
         adaptation: mode === 'evaluate' ? data.answer : previous.adaptation }
     })
     if (mode === 'evaluate') requestAnimationFrame(() => feedbackRef.current?.focus())
-    return data.narration || spokenText(data.answer)
+    return { text: data.narration || spokenText(data.answer), audio: data.audio, fallback: data.fallback }
   }
   const selectStep = (index: number) => {
     if (!session || pending || voiceBusy || (index > 0 && !session.completed.includes(index - 1))) return
@@ -180,7 +186,9 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     if (!session) return
     const content = [
       `# ${session.plan.title}`, session.plan.introduction,
-      `${copy.topic}: ${session.profile.topic}\n${copy.goal}: ${session.profile.goal}\n${copy.level}: ${copy[session.profile.level]}`,
+      session.profile.scope === 'document' ? [controls.whole, documentName].filter(Boolean).join(' · ') : `${copy.topic}: ${session.profile.topic}`,
+      ...(session.profile.goal ? [`${copy.goal}: ${session.profile.goal}`] : []),
+      `${copy.level}: ${copy[session.profile.level]}`,
       ...session.plan.steps.map((step, index) => {
         const lesson = session.lessons[index]
         const savedAnswers = answerFields(session.answers[index], lesson?.questions.length || 0)
@@ -219,18 +227,29 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
     busy={voiceBusy} onBusy={setVoiceBusy} disabled={!!pending}
     thinking={pending === 'coach' && coachMode === 'question'}
     error={errorAction === 'coach' && coachMode === 'question' ? error : null}
-    onAsk={value => coach('question', value)} />
+    onAsk={(value, voice) => coach('question', value, voice)} />
 
   return <div ref={workspaceRef} data-active={session && !editing ? true : undefined} className="learning-workspace space-y-6 text-[var(--cd-ink)]">
     {(!session || editing) && setup}
-    {onOpenSource && (!session || editing) && <Link className="cd-outline" href="/apprendre?library=1">{language === 'fr' ? 'Mes parcours' : 'My courses'}</Link>}
+    {onOpenSource && (!session || editing) && <Link className="cd-outline" href="/apprendre?library=1">{controls.library}</Link>}
     {saveFailed && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-base text-red-900">{copy.saveError}</p>}
     {(!session || editing) ? <form onSubmit={event => { event.preventDefault(); void createPlan() }} className="cd-panel mx-auto max-w-5xl space-y-4 p-5 sm:p-8">
       {session && <div className="space-y-3"><p className="text-base leading-7">{copy.replace}</p><Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => exportCourse()}>{copy.export}</Button></div>}
       <fieldset disabled={(!!pending || voiceBusy)} className="cd-learning-fields grid min-w-0 gap-5 disabled:opacity-70">
-        <label className="block text-base font-semibold">{copy.topic}<input required value={profile.topic} onChange={event => setProfile({ ...profile, topic: event.target.value })} maxLength={500} className={fieldClass} placeholder={copy.topicPlaceholder} /></label>
-        <label className="block text-base font-semibold">{copy.level}<select value={profile.level} onChange={event => setProfile({ ...profile, level: event.target.value as LearningProfile['level'] })} className={fieldClass}>{(['beginner', 'intermediate', 'advanced'] as const).map(level => <option key={level} value={level}>{copy[level]}</option>)}</select></label>
-        <label className="col-span-full block text-base font-semibold">{copy.goal}<textarea required value={profile.goal} onChange={event => setProfile({ ...profile, goal: event.target.value })} maxLength={800} rows={2} className={fieldClass} placeholder={copy.goalPlaceholder} /></label>
+        {documentId && <fieldset className="col-span-full min-w-0" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>
+          <legend className="text-base font-semibold">{controls.scope}</legend>
+          <div className="cd-pdf-scope">
+            {(['document', 'focus'] as const).map(scope => <label key={scope}>
+              <input type="radio" name="pdf-scope" className="sr-only" checked={scope === 'document' ? wholePdf : !wholePdf}
+                onChange={() => { setProfile({ ...profile, scope }); setErrorCode(null) }} />
+              {scope === 'document' ? controls.whole : controls.focus}
+            </label>)}
+          </div>
+          {wholePdf && <p className="text-sm leading-6 text-[var(--cd-muted)]">{controls.description}</p>}
+        </fieldset>}
+        {!wholePdf && <label className="block text-base font-semibold">{copy.topic}<input required value={profile.topic} onChange={event => setProfile({ ...profile, topic: event.target.value })} maxLength={500} className={fieldClass} placeholder={copy.topicPlaceholder} /></label>}
+        <label className={`block text-base font-semibold ${wholePdf ? 'col-span-full' : ''}`}>{copy.level}<select value={profile.level} onChange={event => setProfile({ ...profile, level: event.target.value as LearningProfile['level'] })} className={fieldClass}>{(['beginner', 'intermediate', 'advanced'] as const).map(level => <option key={level} value={level}>{copy[level]}</option>)}</select></label>
+        {!wholePdf && <label className="col-span-full block text-base font-semibold">{copy.goal}{documentId && <span className="ms-2 text-sm font-normal text-[var(--cd-muted)]">{controls.optional}</span>}<textarea required={!documentId} value={profile.goal} onChange={event => setProfile({ ...profile, goal: event.target.value })} maxLength={800} rows={2} className={fieldClass} placeholder={copy.goalPlaceholder} /></label>}
         <details className="col-span-full" open={profile.knowledge ? true : undefined}>
           <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-[var(--cd-brand-hover)]">{language === 'fr' ? 'Préciser mes difficultés (facultatif)' : 'Add context (optional)'}</summary>
           <label className="block text-base font-semibold">{copy.knowledge}<textarea value={profile.knowledge} onChange={event => setProfile({ ...profile, knowledge: event.target.value })} maxLength={1200} rows={3} className={fieldClass} placeholder={copy.knowledgePlaceholder} /></label>
@@ -243,25 +262,25 @@ export function LearningWorkspace({ userId, selectedKey, setup, library, startNe
         <p className="cd-meta mt-2">{copy.cost}</p>
       </details>
       {error}
-      <div className="flex flex-wrap gap-3"><Button type="submit" disabled={(!!pending || voiceBusy) || !profile.topic.trim() || !profile.goal.trim()} className="cd-action">{pending && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden="true" />}{pending ? copy.building : copy.create}</Button>{session && <Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => { onResume?.(); setEditing(false); setProfile(session.profile); setErrorCode(null) }}>{copy.cancel}</Button>}</div>
+      <div className="flex flex-wrap gap-3"><Button type="submit" disabled={(!!pending || voiceBusy) || !canCreate} className="cd-action">{pending && <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden="true" />}{pending ? copy.building : copy.create}</Button>{session && <Button type="button" variant="outline" className="min-h-11" disabled={(!!pending || voiceBusy)} onClick={() => { onResume?.(); setEditing(false); setProfile(session.profile); setErrorCode(null) }}>{copy.cancel}</Button>}</div>
     </form> : <>
       <header className="cd-plan-title">
         <div className="min-w-0">
           <p>{title?.level && title.level + ' · '}{session.plan.steps.length} {fr ? 'étapes' : 'steps'}</p>
           {onOpenSource ? <h2>{title?.title}</h2> : <h1>{title?.title}</h1>}
         </div>
-        <div className="cd-plan-actions">
-          {library || <Link href="/apprendre?library=1"><BookOpen aria-hidden="true" />{fr ? 'Mes parcours' : 'My courses'}</Link>}
-          <button type="button" aria-label={copy.export} title={copy.export} onClick={exportCourse}>
-            <Download aria-hidden="true" /><span>{copy.export}</span>
+        <div className="cd-plan-actions" lang={language} dir={language === 'ar' ? 'rtl' : 'ltr'}>
+          {library || <Link href="/apprendre?library=1"><BookOpen aria-hidden="true" /><span>{controls.library}</span></Link>}
+          <button type="button" aria-label={controls.export} title={controls.export} onClick={exportCourse}>
+            <Download aria-hidden="true" />
           </button>
-          <button type="button" aria-label={copy.newCourse} disabled={!!pending || voiceBusy} onClick={() => {
+          <button type="button" aria-label={controls.newCourse} title={controls.newCourse} disabled={!!pending || voiceBusy} onClick={() => {
             onNew?.()
             setEditing(true)
             setProfile(initialProfile)
             setErrorCode(null)
             window.scrollTo({ top: 0 })
-          }}><Plus aria-hidden="true" /><span>{copy.newCourse}</span><span className="cd-short">{fr ? 'Nouveau' : 'New'}</span></button>
+          }}><Plus aria-hidden="true" /></button>
         </div>
       </header>
       {session.completed.length === session.plan.steps.length && <div role="status" className="rounded-xl border border-green-200 bg-green-50 p-4 text-green-900"><p className="font-semibold">{copy.done}</p><p className="mt-2 text-base leading-7">{copy.congratulations}</p></div>}

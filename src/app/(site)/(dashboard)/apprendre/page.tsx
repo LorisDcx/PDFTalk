@@ -65,7 +65,9 @@ function LearnContent() {
       <header className="cd-learn-heading flex flex-wrap items-center justify-between gap-3">
         <h1 className="cd-title">{language === 'fr' ? 'Apprendre' : 'Learn'}</h1>
         {library}
-        <p className="w-full leading-6 text-[var(--cd-muted)]">{language === 'fr' ? 'Choisis un sujet et un objectif pour construire ton programme de leçons.' : 'Choose a topic and a goal to build your lesson plan.'}</p>
+        <p className="w-full leading-6 text-[var(--cd-muted)]">{sourceMode === 'pdf'
+          ? (language === 'fr' ? 'Choisis un PDF pour créer ton parcours.' : 'Choose a PDF to build your course.')
+          : (language === 'fr' ? 'Choisis un sujet et un objectif pour construire ton programme de leçons.' : 'Choose a topic and a goal to build your lesson plan.')}</p>
       </header>
       <section className="cd-learn-source space-y-4" aria-label={copy.source}>
         <fieldset className="flex w-fit max-w-full gap-1 rounded-2xl bg-[#eee6df] p-1">

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Square, Volume2 } from 'lucide-react'
-import { spokenText } from '@/lib/learning-voice'
+import { spokenText, speechLocale, tutorVoice } from '@/lib/learning-voice'
 import type { LearningCopy } from '@/lib/learning-copy'
 
 // Only one browser reader or generated audio player may speak at a time.
@@ -11,6 +11,7 @@ export function useLearningSpeech(language: string, captions = false) {
   const [error, setError] = useState(false)
   const [caption, setCaption] = useState('')
   const current = useRef<SpeechSynthesisUtterance | null>(null)
+  const player = useRef<HTMLAudioElement | null>(null)
   const ticker = useRef<ReturnType<typeof setInterval> | null>(null)
   const clearTicker = useCallback(() => {
     if (ticker.current) clearInterval(ticker.current)
@@ -18,6 +19,11 @@ export function useLearningSpeech(language: string, captions = false) {
   }, [])
   const cancel = useCallback(() => {
     clearTicker()
+    if (player.current) {
+      player.current.pause()
+      player.current.removeAttribute('src')
+      player.current = null
+    }
     if (current.current) {
       current.current = null
       window.speechSynthesis?.cancel()
@@ -33,24 +39,46 @@ export function useLearningSpeech(language: string, captions = false) {
     return () => { window.removeEventListener('cramdesk-stop-reading', stop); cancel() }
   }, [cancel, stop])
 
-  function speak(text: string) {
+  function speak(text: string, audio?: string) {
     window.dispatchEvent(new Event('cramdesk-stop-reading'))
-    const chunks = spokenText(text).match(/[\s\S]{1,210}(?:\s|$)|[\s\S]{1,210}/g) || []
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (audio) {
+      const sound = new Audio()
+      player.current = sound
+      setError(false)
+      setReading(true)
+      setCaption(reduceMotion ? text : '')
+      sound.ontimeupdate = () => {
+        if (reduceMotion || player.current !== sound || !sound.duration) return
+        const end = Math.ceil(text.length * sound.currentTime / sound.duration)
+        const boundary = text.slice(end).search(/\s/u)
+        setCaption(text.slice(0, end + (boundary < 0 || boundary > 16 ? 0 : boundary)))
+      }
+      sound.onended = () => { if (player.current === sound) stop() }
+      sound.onerror = () => { if (player.current === sound) speak(text) }
+      sound.src = 'data:audio/wav;base64,' + audio
+      void sound.play().catch(() => { if (player.current === sound) speak(text) })
+      return
+    }
+    const script = spokenText(text)
+    const chunks = script && script.length <= 210 ? [script] : (script.match(/[^.!?。！？]+[.!?。！？]*\s*/gu) || [])
+      .flatMap(sentence => sentence.match(/[\s\S]{1,210}(?:\s|$)|[\s\S]{1,210}/gu) || [])
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance || !chunks.length) {
       setError(true)
       return
     }
     setError(false)
     setReading(true)
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const voice = tutorVoice(window.speechSynthesis.getVoices?.() || [], language)
     const next = (index: number) => {
       clearTicker()
       if (index >= chunks.length) { stop(); return }
       const chunk = chunks[index]
       const utterance = new SpeechSynthesisUtterance(chunk)
       current.current = utterance
-      utterance.lang = language
-      utterance.rate = 0.96
+      utterance.lang = voice?.lang || speechLocale(language)
+      if (voice) utterance.voice = voice
+      utterance.rate = 1
       if (captions) {
         const prefix = chunks.slice(0, index).join('')
         const words = [...chunk.matchAll(/\S+\s*/gu)]

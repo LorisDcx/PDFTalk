@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, AudioLines, Info, Loader2, MessageSquare, Square } from 'lucide-react'
+import { ArrowUp, AudioLines, Volume2, Info, Loader2, MessageSquare, Square } from 'lucide-react'
 import type { LearningMessage } from '@/lib/learning'
 import type { LearningCopy } from '@/lib/learning-copy'
 import { spokenText } from '@/lib/learning-voice'
@@ -15,7 +15,7 @@ type TutorProps = {
   messages: LearningMessage[]
   question: string
   onChange: (value: string) => void
-  onAsk: (value: string) => Promise<string | null>
+  onAsk: (value: string, voice?: 'cedar' | 'device') => Promise<{ text: string; audio?: string; fallback?: 'limit' | 'unavailable' } | null>
   onBusy: (busy: boolean) => void
   busy: boolean
   disabled: boolean
@@ -27,6 +27,12 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
   const fr = language === 'fr'
   const [phase, setPhase] = useState<MicPhase>('idle')
   const [spoken, setSpoken] = useState('')
+  const [voice, setVoice] = useState<'cedar' | 'device'>('cedar')
+  const lastAudio = useRef<string | undefined>(undefined)
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    try { if (localStorage.getItem('cramdesk-tutor-voice') === 'device') setVoice('device') } catch {}
+  }, [])
   const [failed, setFailed] = useState(false)
   const orb = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
@@ -53,13 +59,31 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
   async function send(text: string) {
     setFailed(false)
     setSpoken(text)
-    const reply = await onAsk(text)
+    setNotice('')
+    const reply = await onAsk(text, voice)
     if (!mounted.current) return
-    if (reply) speak(reply)
-    else setFailed(true)
+    if (!reply) { setFailed(true); return }
+    if (reply.fallback === 'limit') {
+      setNotice(fr ? 'Voix de l’appareil pour le reste de la journée.' : 'Using device voice for the rest of today.')
+      setVoice('device')
+    } else if (reply.fallback) {
+      setNotice(fr ? 'Cedar indisponible. Lecture sur cet appareil.' : 'Cedar unavailable. Using device voice.')
+    }
+    lastAudio.current = reply.audio
+    speak(reply.text, reply.audio)
   }
 
   return <section className="cd-voice" data-state={state}>
+    <select aria-label={fr ? 'Voix du professeur' : 'Tutor voice'} className="min-h-11 max-w-full rounded-xl border border-[var(--cd-line)] bg-white px-3 text-sm"
+      value={voice} disabled={state !== 'idle'} onChange={event => {
+        setVoice(event.target.value as typeof voice)
+        setNotice('')
+        try { localStorage.setItem('cramdesk-tutor-voice', event.target.value) } catch {}
+      }}>
+      <option value="cedar">{fr ? 'Cedar · Voix IA · 3 par jour' : 'Cedar · AI voice · 3 per day'}</option>
+      <option value="device">{fr ? 'Voix de l’appareil' : 'Device voice'}</option>
+    </select>
+    {notice && <p className="text-center text-sm" role="status">{notice}</p>}
     <div className="cd-voice-center">
       <div className="cd-orb" ref={orb} aria-hidden="true"><span /></div>
       <p className="font-semibold" role="status">{status}</p>
@@ -75,9 +99,12 @@ function VoiceConversation({ language, copy, onBusy, thinking, disabled, onAsk, 
     {error}
     {playbackError && <p role="alert" className="text-sm text-red-800">{copy.browserError}</p>}
     <div className="cd-voice-controls">
+      {state === 'idle' && answer && !failed && <button type="button" className="cd-icon-button"
+        aria-label={fr ? 'Réécouter la réponse' : 'Replay answer'} title={fr ? 'Réécouter la réponse' : 'Replay answer'}
+        onClick={() => speak(answer, voice === 'cedar' ? lastAudio.current : undefined)}><Volume2 className="size-5" /></button>}
       {reading && <button className="cd-icon-button" type="button" onClick={stop} aria-label={copy.stop} title={copy.stop}><Square className="size-4" fill="currentColor" /></button>}
       {failed && phase === 'idle' && <button type="button" className="min-h-11 px-2 text-sm underline" disabled={disabled} onClick={() => void send(spoken)}>{copy.retry}</button>}
-      <LearningMicrophone copy={copy} disabled={disabled} onBusy={onBusy} onText={text => void send(text)}
+      <LearningMicrophone language={language} copy={copy} disabled={disabled} onBusy={onBusy} onText={text => void send(text)}
         voice onPhase={setPhase} onLevel={value => orb.current?.style.setProperty('--level', String(value))} />
     </div>
   </section>
@@ -127,7 +154,7 @@ function TextConversation({ language, copy, messages, question, onBusy, onChange
           }
         }} />
       <div className="cd-send-row">
-        <LearningMicrophone copy={copy} disabled={disabled || question.length >= 3000} onBusy={onBusy} onPhase={setPhase}
+        <LearningMicrophone language={language} copy={copy} disabled={disabled || question.length >= 3000} onBusy={onBusy} onPhase={setPhase}
           onText={text => { onChange([question.trim(), text].filter(Boolean).join(' ').slice(0, 3000)); requestAnimationFrame(() => input.current?.focus()) }} />
         {phase === 'transcribing' && <span className="text-sm">{fr ? 'Transcription…' : 'Transcribing…'}</span>}
         <button type="submit" className="cd-icon-button cd-send" aria-label={copy.send} title={copy.send} disabled={disabled || busy || !question.trim()}><ArrowUp className="size-5" /></button>

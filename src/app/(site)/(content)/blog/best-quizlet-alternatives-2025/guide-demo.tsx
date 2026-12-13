@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowRight, ArrowLeft, UploadCloud, Loader2, RotateCcw } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowLeft, UploadCloud, Loader2, RotateCcw } from 'lucide-react'
 import { useAuth } from '@/components/auth-provider'
 import { useDocumentImport } from '@/components/document-import'
 import { savePendingDocument } from '@/lib/pending-document'
@@ -45,13 +45,20 @@ export function GuideUpload({ placement }: { placement: 'intro' | 'demo' | 'end'
       event.target.value = ''
       void pick(file)
     }} />
-    <button className={styles.cta} disabled={busy || isLoading} onClick={() => input.current?.click()}>
-      {busy ? <Loader2 className="size-5 animate-spin" /> : <UploadCloud className="size-5" />}
-      {busy ? 'Preparing your PDF…' : 'Choose my PDF'}
-    </button>
+    <div className={styles.actions}>
+      {placement === 'intro' && !user ? <Link className={styles.cta} href={signup}>
+        Start my free trial <ArrowRight className="size-4" aria-hidden />
+      </Link> : <button className={styles.cta} disabled={busy || isLoading} onClick={() => input.current?.click()}>
+        {busy ? <Loader2 className="size-5 animate-spin" /> : <UploadCloud className="size-5" />}
+        {busy ? 'Preparing your PDF…' : 'Choose my PDF'}
+      </button>}
+      {placement === 'intro' && <a className={styles.jump} href="#compare">Compare all five <ArrowDown className="size-4" /></a>}
+    </div>
     {error && <p role="alert" className="mt-2 max-w-md text-sm text-red-800">{error}</p>}
-    {!user && <p className="mt-3 max-w-md text-sm leading-6 text-[var(--cd-muted)]">
-      Your file stays on this device until you confirm the import. <Link className={styles.link} href={signup}>Start a 7-day trial without a PDF</Link>
+    {!user && <p className={styles.promise}>7 days free <span aria-hidden>·</span> No credit card required</p>}
+    {(placement !== 'intro' || user) && <p className={styles.small}>
+      PDF up to 20 MB. Stays on this device until you confirm the import.{' '}
+      {!user && <Link className={styles.link} href={signup}>Start without a PDF</Link>}
     </p>}
   </div>
 }
@@ -68,17 +75,18 @@ export function GuideDemo() {
   const card = cards[index]
   function go(to: number) { setRevealed(false); setIndex(to) }
   return <section className={styles.demo} aria-label="Interactive flashcard example">
-    <div className="flex items-center justify-between gap-2 text-sm font-medium">
-      <span>Biology · Sample deck</span>
+    <div className={styles.deckHead}>
+      <span>Biology · Sample flashcards</span>
       <span>{card ? `${index + 1} / ${cards.length}` : 'Complete'}</span>
     </div>
+    {card && <div aria-hidden className={styles.progress}>{cards.map((_, i) => <i key={i} data-active={index >= i} />)}</div>}
     {card ? <>
-      <div className="my-auto py-5" aria-live="polite">
-        {!revealed && <svg viewBox="0 0 202 84" width="166" fill="none" stroke="#483635" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="mx-auto mb-4" aria-hidden="true">
+      <div className="my-auto py-5" aria-live="polite" aria-atomic="true">
+        {!revealed && <svg viewBox="0 0 202 84" width="190" fill="none" stroke="#483635" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="mx-auto mb-5" aria-hidden="true">
           <circle cx="45" cy="27" r="13" fill="#ffd383"/><path d="M45 3v5m0 38v6M20 27h6m38 0h6M28 10l4 4m26 26 5 5M27 45l5-5m27-26 4-4M70 45q24 2 28 20m-7-5 7 6 3-10"/>
           <path fill="#aac99e" d="M110 65Q100 19 174 8q-8 71-64 57Z"/><path d="M97 78q34-30 65-57m-44 39 5-23m11 10 3-19m-17 30 26-2m-11-11 21-4"/>
         </svg>}
-        <h3 className="font-editorial text-[1.65rem] leading-tight sm:text-3xl">{card[0]}</h3>
+        <h3 className={styles.question}>{card[0]}</h3>
         {revealed && <><p className="mt-3 leading-6">{card[1]}</p><p className="mt-4 border-t border-[var(--cd-line)] pt-3 text-sm text-[var(--cd-muted)]">From the sample notes · “{card[2]}”</p></>}
       </div>
       <div className="flex items-center justify-center gap-3">
