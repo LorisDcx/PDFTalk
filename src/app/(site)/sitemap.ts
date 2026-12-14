@@ -3,6 +3,7 @@ import { languageAlternates } from '@/lib/seo-locales'
 import { pdfToolPages, pdfToolPath } from '@/lib/pdf-tool-pages'
 import { STUDY_PDF_LOCALES, studyPdfPath } from '@/lib/study-pdf-locales'
 import { pdfHubPath } from '@/lib/pdf-tool-locales'
+import { quizletLanguages, pdfCardsPath, generatorsPath, guidesUpdated } from '@/lib/study-guides'
 import { BLOG_IDS, blogAlternates } from '@/lib/blog-content'
 import { CURATED_DECK_IDS, curatedDeckAlternates, freeFlashcardsAlternates } from '@/lib/curated-decks'
 import { medicalFlashcardsAlternates } from '@/lib/medical-decks'
@@ -25,7 +26,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/flashcards-landing', '/quiz', '/pdf', '/resume', '/humanizer',
     '/planificateur-revisions', '/calculateur-moyenne',
     '/contact', '/privacy', '/terms',
-    '/blog/best-quizlet-alternatives-2025', '/blog/how-to-turn-pdf-into-flashcards', '/compare/quizlet-alternative',
+     '/compare/quizlet-alternative',
     '/use-cases/language-learning', '/use-cases/law-students',
   ]
 
@@ -35,6 +36,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
   // Individual PDF tools currently have French and English pages only.
   const toolPages = pdfToolPages.flatMap(page => localizedPages({ fr: pdfToolPath(page, 'fr'), en: pdfToolPath(page, 'en') }))
   const blogPages = [
+    ...localizedPages(quizletLanguages).map(page => ({ ...page, lastModified: guidesUpdated })),
+    ...[pdfCardsPath, generatorsPath].map(path => ({ url: absolute(path), lastModified: guidesUpdated })),
     ...localizedPages(blogAlternates()),
     ...BLOG_IDS.flatMap(id => localizedPages(blogAlternates(id))),
   ]

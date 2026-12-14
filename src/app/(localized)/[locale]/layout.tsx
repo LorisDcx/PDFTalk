@@ -5,6 +5,7 @@ import { AuthProvider } from '@/components/auth-provider'
 import { LanguageProvider } from '@/lib/i18n'
 import { Toaster } from '@/components/ui/toaster'
 import { SEO_LOCALES, type SeoLocale } from '@/lib/seo-locales'
+import { DocumentImportProvider } from '@/components/document-import'
 
 const inter = Inter({ subsets: ['latin'] })
 
@@ -28,7 +29,7 @@ export default async function LocalizedLayout({
       <body className={inter.className} style={language === 'ar' ? { fontFamily: 'Tahoma, Arial, sans-serif' } : undefined}>
         <AuthProvider>
           <LanguageProvider>
-            {children}
+            <DocumentImportProvider>{children}</DocumentImportProvider>
             <Toaster />
           </LanguageProvider>
         </AuthProvider>

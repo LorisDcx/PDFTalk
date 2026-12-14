@@ -21,7 +21,8 @@ import { freeFlashcardsPath } from '@/lib/curated-decks'
 import { medicalFlashcardsPath } from '@/lib/medical-decks'
 import { blogIndexPath } from '@/lib/blog-content'
 import { headerLabels } from '@/lib/header-labels'
-import { learnLabels } from '@/lib/learning-copy'
+import { guideLocale, quizletPaths, pdfCardsPath, generatorsPath } from '@/lib/study-guides'
+import { signupLink, type SignupSource } from '@/lib/signup-attribution'
 
 const navigationCopy: Record<StudyPdfLocale, {
   free: string; pdf: string; explore: string; cards: string; freeCards: string; medicalCards: string; planner: string
@@ -165,16 +166,20 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
   const setFreeOpen = useCallback((open: boolean) => setOpenDropdown(current => open ? 'free' : current === 'free' ? null : current), [])
   const headerRef = useRef<HTMLElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
-  const locale = publicLocale ?? language
+  const locale = publicLocale ?? guideLocale(pathname) ?? language
   const c = navigationCopy[locale]
   const labels = headerLabels[locale]
   const rtl = locale === 'ar'
   const home = locale === 'fr' ? '/' : `/${locale}`
+  const source: SignupSource | undefined = pathname === quizletPaths.fr || pathname === quizletPaths.en ? 'quizlet-guide'
+    : pathname === pdfCardsPath ? 'pdf-flashcards' : pathname === generatorsPath ? 'ai-flashcards'
+    : pathname === home ? 'home' : undefined
+  const trialHref = source ? signupLink(locale, source, 'header') : authHref('/signup', locale)
   const toolsHref = pdfHubPath(locale)
   const cardsHref = freeFlashcardsPath(locale)
   const medicalHref = medicalFlashcardsPath(locale)
   const studyLinks: HeaderLink[] = [
-    { href: '/apprendre', label: learnLabels[locale] },
+    { href: `${home}#course`, label: workspaceLabels[locale].create },
     { href: `${home}${locale === 'fr' ? '#produit' : '#studio'}`, label: labels.studio },
     { href: blogIndexPath(locale), label: labels.guides },
     { href: `${home}#pricing`, label: c.pricing },
@@ -230,7 +235,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
 
   return <header ref={headerRef} dir={rtl ? 'rtl' : 'ltr'} className="sticky top-0 z-50 border-b border-[var(--cd-line)] bg-[var(--cd-paper)]/95 backdrop-blur-xl">
     <div className={`mx-auto flex min-h-[4.5rem] ${workspaceHeader ? 'w-full max-w-[1800px]' : 'max-w-[1280px]'} items-center gap-3 px-4 sm:px-6 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:gap-6 xl:px-8`}>
-      <Link href={workspaceHeader ? '/dashboard' : home} onClick={closeMenu} className={`inline-flex min-h-11 w-fit shrink-0 items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)] ${workspaceHeader ? '[&>span]:max-[479px]:hidden' : ''}`} aria-label="CramDesk">
+      <Link href={workspaceHeader ? '/dashboard' : home} onClick={closeMenu} className={`inline-flex min-h-11 w-fit shrink-0 items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)] ${workspaceHeader ? '[&>span]:max-[479px]:hidden' : '[&>span]:max-[374px]:hidden'}`} aria-label="CramDesk">
         <Image src="/flame-logo.png" width={40} height={40} alt="" className="size-8 sm:size-10" />
         <span dir="ltr" className="font-editorial whitespace-nowrap text-[1.4rem] leading-none tracking-[-.045em] text-[var(--cd-ink)] sm:text-[1.65rem]">CramDesk<span className="text-[var(--cd-brand)]">.</span></span>
       </Link>
@@ -245,7 +250,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
 
       <div className="ms-auto flex shrink-0 items-center justify-end gap-2 xl:ms-0">
         {workspaceHeader && profile && <HeaderUsage profile={profile} />}
-        <div className="hidden xl:block"><LanguageSelector currentLocale={publicLocale} label={c.language} /></div>
+        <div className="hidden xl:block"><LanguageSelector currentLocale={publicLocale ?? guideLocale(pathname)} label={c.language} /></div>
         {user ? <>
           {!workspaceHeader && profile?.subscription_status !== 'active' && <div className="hidden xl:block [&>button]:min-h-11 [&>button]:whitespace-nowrap"><TrialCountdown /></div>}
           <DropdownMenu dir={rtl ? 'rtl' : 'ltr'}>
@@ -266,7 +271,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
           </DropdownMenu>
         </> : <>
           <Link href={authHref('/login', locale)} className="hidden min-h-11 shrink-0 items-center whitespace-nowrap px-2 text-sm font-semibold text-[var(--cd-ink)] hover:text-[var(--cd-brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)] xl:inline-flex">{c.login}</Link>
-          <Link href={pathname === '/blog/best-quizlet-alternatives-2025' ? '/signup?lang=en&from=quizlet-guide&placement=header' : authHref('/signup', locale)} title={c.trial} className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[var(--cd-brand)] px-4 text-sm font-semibold text-white hover:bg-[var(--cd-brand-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)] focus-visible:ring-offset-2">{labels.trial}</Link>
+          <Link href={trialHref} title={c.trial} className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[var(--cd-brand)] px-4 text-sm font-semibold text-white hover:bg-[var(--cd-brand-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)] focus-visible:ring-offset-2">{labels.trial}</Link>
         </>}
         <button ref={menuButtonRef} type="button" aria-label={menuOpen ? c.close : c.open} aria-expanded={menuOpen} aria-controls="main-mobile-menu" onClick={() => setMenuOpen(value => !value)} className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-[var(--cd-line)] bg-white text-[var(--cd-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-brand)] xl:hidden">{menuOpen ? <X className="size-5" aria-hidden="true" /> : <Menu className="size-5" aria-hidden="true" />}</button>
       </div>
@@ -281,7 +286,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
           </>}
           <MobileGroup label={c.free} links={freeLinks} onNavigate={closeMenu} />
         </nav>
-        <div className="mt-3 flex min-h-12 items-center justify-between gap-3 px-2"><span className="text-sm text-[var(--cd-muted)]">{c.language}</span><LanguageSelector currentLocale={publicLocale} label={c.language} onLocaleChange={closeMenu} /></div>
+        <div className="mt-3 flex min-h-12 items-center justify-between gap-3 px-2"><span className="text-sm text-[var(--cd-muted)]">{c.language}</span><LanguageSelector currentLocale={publicLocale ?? guideLocale(pathname)} label={c.language} onLocaleChange={closeMenu} /></div>
         {!user && <Link href={authHref('/login', locale)} onClick={closeMenu} className="mt-2 flex min-h-11 items-center justify-center rounded-full border border-[var(--cd-line)] bg-white text-sm font-semibold text-[var(--cd-ink)]">{c.login}</Link>}
       </div>
     </div>}

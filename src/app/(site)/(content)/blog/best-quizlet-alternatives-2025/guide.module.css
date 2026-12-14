@@ -92,3 +92,16 @@
   .hero .actions { gap:8px; }
   .hero .cta,.jump { font-size:.8rem; padding-inline:8px; }
 }
+.page .demo h2 { font-size:clamp(1.6rem,2.4vw,2rem); margin:0; line-height:1.16; }
+.page .demo h2 + .actions, .page .demo h2 + div { margin-block-start:18px; }
+.page :is(a,button,summary):focus-visible { outline:3px solid var(--cd-brand-hover); outline-offset:4px; }
+.demo .link { display:inline-flex; min-height:44px; align-items:center; }
+.hero > *, .end > * { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:600px){
+  .hero .actions { display:grid; gap:0; }
+  .hero .cta, .hero .jump { font-size:1rem; }
+  .hero .promise { text-align:center; margin-top:4px; }
+  .hero .actions .jump { grid-row:1; }
+  .credit { font-size:.875rem; }
+  .page h1 { font-size:clamp(2.375rem,9vw,3rem); }
+}

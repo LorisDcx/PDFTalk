@@ -1,5 +1,7 @@
 'use client'
 
+import { signupAttribution } from '@/lib/signup-attribution'
+
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -39,10 +41,8 @@ export default function SignupClient() {
   const { t, language } = useLanguage()
   const copy = getAuthCopy(language)
   const supabase = createClient()
-  const placement = searchParams.get('placement')
-  const source = searchParams.get('from') === 'quizlet-guide' ? 'quizlet-guide' : 'web'
-  const attribution = source === 'quizlet-guide' && placement && ['header', 'intro', 'demo', 'end'].includes(placement)
-    ? { source, placement } : { source }
+  const attribution = signupAttribution(searchParams.get('from'), searchParams.get('placement'))
+  const { source } = attribution
   const isDemo = searchParams.get('demo') === 'true'
 
   useEffect(() => {
@@ -126,7 +126,7 @@ export default function SignupClient() {
 
       <div className="mb-3">
         <h1 className={authTitleClass}>{pendingDoc ? t('createYourAccount') : t('createMyAccount')}</h1>
-        <p className="mt-1 text-base leading-6 text-[var(--cd-muted)]">{pendingDoc && <>{t('signupToSeeAnalysis')} </>}{t('trialDescription')}</p>
+        <p className="mt-1 text-base leading-6 text-[var(--cd-muted)]">{pendingDoc && <>{language === 'fr' ? 'Tu confirmeras l’import après la connexion.' : language === 'en' ? 'Confirm the import after signing in.' : t('signupToSeeAnalysis')} </>}{language === 'fr' ? '7 jours gratuits, sans carte bancaire.' : language === 'en' ? '7 days free. No credit card required.' : t('trialDescription')}</p>
       </div>
 
       <form onSubmit={handleSignup} className="space-y-2.5">
@@ -153,7 +153,7 @@ export default function SignupClient() {
         {formError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{formError}</p>}
 
         <Button type="submit" disabled={isLoading} className={authButtonClass}>
-          {isLoading ? <><Loader2 className="me-2 size-4 animate-spin" aria-hidden="true" />{t('creating')}</> : <>{pendingDoc ? t('createAndAnalyze') : t('createMyAccount')}<ArrowRight className="ms-2 size-4" aria-hidden="true" /></>}
+          {isLoading ? <><Loader2 className="me-2 size-4 animate-spin" aria-hidden="true" />{t('creating')}</> : <>{t('createMyAccount')}<ArrowRight className="ms-2 size-4" aria-hidden="true" /></>}
         </Button>
       </form>
 

@@ -1,96 +1,56 @@
-import { Metadata } from 'next'
+import type { Metadata } from 'next'
+import Link from 'next/link'
 import { StudyArticle } from '@/components/blog-pages'
 import { LocalePreference } from '@/components/locale-preference'
-import { ArticleJsonLd, FAQJsonLd, WebPageJsonLd } from '@/components/json-ld'
+import { ArticleJsonLd } from '@/components/json-ld'
+import { generatorsPath, pdfCardsPath, guidesUpdated, quizletPaths } from '@/lib/study-guides'
+
+const title = 'AI flashcard generators for PDFs in 2026: 3 tools compared'
+const description = 'Compare CramDesk, Knowt and RemNote for PDF study. See how each handles your notes and try three checks for inaccurate AI flashcards.'
+const url = 'https://www.cramdesk.com' + generatorsPath
 
 export const metadata: Metadata = {
-  robots: { index: false, follow: true },
-  title: 'Best AI flashcard tools in 2025: speed, quizzes, and SRS | CramDesk',
-  description: 'Ranking the best AI flashcard tools in 2025 for fast deck creation, quizzes, and spaced repetition. See when to use each tool.',
-  keywords: ['ai flashcards', 'flashcard generator', 'quiz generator', 'spaced repetition 2025', 'best ai study tools'],
-  openGraph: {
-    title: 'Best AI flashcard tools in 2025',
-    description: 'Top AI flashcard tools compared: speed, quizzes, SRS, and PDF handling.',
-    url: 'https://www.cramdesk.com/blog/best-ai-flashcard-tools-2025',
-  },
-  alternates: {
-    canonical: 'https://www.cramdesk.com/blog/best-ai-flashcard-tools-2025',
-  },
+  title, description, robots: { index: true, follow: true },
+  alternates: { canonical: url },
+  openGraph: { type: 'article', title, description, url, locale: 'en_US', modifiedTime: guidesUpdated, images: ['/og-image.png'] },
+  twitter: { card: 'summary_large_image', title, description, images: ['/og-image.png'] },
 }
 
-const faqs = [
-  {
-    question: 'Can I create cards directly from a PDF?',
-    answer: 'Yes. Choose a PDF with selectable text and check the generated cards against your notes.',
-  },
-  {
-    question: 'Do these tools support spaced repetition?',
-    answer: 'CramDesk includes quiz practice. Anki and RemNote support spaced repetition. Brainscape focuses on confidence-based reps.',
-  },
-  {
-    question: 'Are there free options?',
-    answer: 'Anki is free on desktop; some tools have free trials or limited tiers. CramDesk offers a free trial to start.',
-  },
+const link = 'font-semibold text-[var(--cd-brand-hover)] underline underline-offset-4'
+const sections = [
+  { title: 'What does a useful AI flashcard look like?', body: <>
+    <p>Suppose your notes say, “Of the 40 students who returned the survey, 30 took the bus.” A generator might give you a convincing question with a misleading answer.</p>
+    <div className="mt-5 rounded-2xl border border-[var(--cd-line)] bg-white p-5">
+      <p className="font-semibold">What percentage of the school takes the bus?</p>
+      <p className="mt-1">75%.</p>
+      <details className="mt-3"><summary className={'min-h-11 cursor-pointer py-2 ' + link}>Can you spot the mistake?</summary>
+        <p>Only the 40 respondents are represented. Ask “What fraction of survey respondents took the bus?” The answer is 30 out of 40, or 75%. The total school population is unknown.</p>
+      </details>
+    </div>
+    <p className="mt-5">Check three things before you keep a card. Does it ask one question? Can you point to evidence on the page? Did the answer preserve the original units, group and conditions?</p>
+  </> },
+  { title: 'CramDesk for checking a card against the PDF', body: <>
+    <p>We build CramDesk. This comparison uses published features and limits. It does not rank the tools by accuracy or speed.</p>
+    <p className="mt-3">Import a chapter with selectable text and open Flashcards in your document. Generate a small deck. If a number looks suspicious, open the PDF, select the page in the CramDesk toolbar and ask the tutor which group the number refers to. On a wide screen you can read the original beside the answer.</p>
+    <p className="mt-3">PDF generation uses a page allowance during the seven-day trial. No card is required to sign up. <Link className={link} href={pdfCardsPath}>Follow the PDF walkthrough</Link>.</p>
+  </> },
+  { title: 'Knowt for turning files into a practice test', body: <>
+    <p>Knowt’s AI Summarizers can create flashcards or notes from a file. If you already have cards, you can practise with a test on your own set for free. AI generation has separate limits, so check the remaining allowance before uploading every chapter.</p>
+    <p className="mt-3"><a className={link} href="https://help.knowt.com/en/articles/10305785-how-do-i-use-the-ai-summarizers">Knowt file guide</a> · <a className={link} href="https://help.knowt.com/en/articles/16905163-what-s-included-in-the-free-plan-for-students">Free plan limits</a></p>
+  </> },
+  { title: 'RemNote for learning a chapter section by section', body: <>
+    <p>RemNote’s tutor can take you through the sections of a PDF. Use the flashcards for a single section when you want to check one topic before moving on. If you mainly want a notebook, the free plan includes unlimited notes and cards and three annotated PDFs. Check AI credits separately.</p>
+    <p className="mt-3"><a className={link} href="https://help.remnote.com/en/articles/15724936-tutoring-sessions-with-remy">RemNote tutoring guide</a> · <a className={link} href="https://www.remnote.com/pricing">Plan details</a></p>
+  </> },
 ]
 
-const picks = [
-  {
-    name: 'CramDesk',
-    highlight: 'Turning a lecture PDF into study cards',
-    bullets: [
-      'Choose a PDF, then generate cards and quizzes',
-      'Check answers against the source page',
-      'Quiz practice from the same readable PDF',
-    ],
-  },
-  {
-    name: 'Anki',
-    highlight: 'Best for offline + deep customization',
-    bullets: ['Full SRS control', 'Add-ons ecosystem', 'Manual PDF handling'],
-  },
-  {
-    name: 'Brainscape',
-    highlight: 'Best mobile-first drilling',
-    bullets: ['Confidence ratings', 'Great for vocab', 'Limited PDF ingestion'],
-  },
-  {
-    name: 'Notion + add-ons',
-    highlight: 'Best for collaborative notes',
-    bullets: ['Linked notes', 'Team-friendly', 'Needs integrations for cards'],
-  },
-]
-
-export default function BestAiFlashcardTools2025Page() {
-
-  return (
-    <>
-      <WebPageJsonLd
-        title="Best AI flashcard tools in 2025"
-        description="Ranking the best AI flashcard tools in 2025 for fast deck creation, quizzes, and SRS."
-        url="https://www.cramdesk.com/blog/best-ai-flashcard-tools-2025"
-      />
-      <ArticleJsonLd
-        headline="Best AI flashcard tools in 2025"
-        description="Top AI flashcard tools compared: speed, quizzes, SRS, and PDF handling."
-        authorName="CramDesk Team"
-        url="https://www.cramdesk.com/blog/best-ai-flashcard-tools-2025"
-        image="https://www.cramdesk.com/og-image.png"
-        keywords={['ai flashcards', 'flashcard generator', 'quiz generator']}
-      />
-      <FAQJsonLd faqs={faqs} />
-
-      <LocalePreference locale="en" />
-      <StudyArticle locale="en" title="Choosing a flashcard tool for your study routine"
-        lead="A stack of lecture slides and a deck of vocabulary cards call for different tools. Here’s where to start with each."
-        sections={picks.map(pick => ({ title: pick.name, body: <><p>{pick.highlight}</p><ul className="mt-3 list-disc ps-5">{pick.bullets.map(point => <li key={point}>{point}</li>)}</ul></> }))}
-        takeaway="Try one chapter before moving a whole semester of notes. Check how easy it is to correct a card and find its source."
-        related={{ title: 'Compare five Quizlet alternatives', href: '/blog/best-quizlet-alternatives-2025' }}>
-        <h2 className="font-editorial mt-10 text-3xl">Common questions</h2>
-        {faqs.map(faq => <details className="border-b border-[var(--cd-line)] py-4" key={faq.question}>
-          <summary className="cursor-pointer py-3 font-semibold">{faq.question}</summary>
-          <p className="leading-7">{faq.answer}</p>
-        </details>)}
-      </StudyArticle>
-    </>
-  )
+export default function AiFlashcards() {
+  return <>
+    <LocalePreference locale="en" />
+    <ArticleJsonLd headline={title} description={description} authorName="CramDesk" authorType="Organization" dateModified={guidesUpdated} url={url} image="https://www.cramdesk.com/og-image.png" />
+    <StudyArticle source="ai-flashcards" locale="en" title={title}
+      lead="A generator can get the arithmetic right and still teach you the wrong answer. Try this one-card check, then choose a tool for checking sources, taking practice tests or working through a chapter."
+      sections={sections} takeaway="Compare tools with the same two pages. Keep the one that makes it easiest to find and fix a misleading question before you memorise it."
+      related={{ title: 'Compare five free and trial-based Quizlet alternatives', href: quizletPaths.en }} />
+  </>
 }

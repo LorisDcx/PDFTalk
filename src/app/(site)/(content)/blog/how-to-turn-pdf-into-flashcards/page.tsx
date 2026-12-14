@@ -1,88 +1,41 @@
-import { Metadata } from 'next'
+import type { Metadata } from 'next'
 import { StudyArticle } from '@/components/blog-pages'
 import { LocalePreference } from '@/components/locale-preference'
-import { ArticleJsonLd, FAQJsonLd, WebPageJsonLd } from '@/components/json-ld'
+import { ArticleJsonLd } from '@/components/json-ld'
+import { pdfCardsPath, generatorsPath, guidesUpdated } from '@/lib/study-guides'
 
+const title = 'How to turn a PDF into flashcards and check your answers'
+const description = 'Make a five-card practice deck from one chapter. Find the original passage, correct a weak question and turn your cards into a quiz in CramDesk.'
+const url = 'https://www.cramdesk.com' + pdfCardsPath
 export const metadata: Metadata = {
-  title: 'How to turn a readable PDF into flashcards | CramDesk',
-  description: 'A practical guide to making flashcards and quizzes from a PDF with selectable text, including how to check AI-generated cards against the source.',
-  keywords: ['pdf to flashcards', 'ai flashcards', 'convert pdf to quiz', 'study faster pdf', 'cramdesk guide'],
-  openGraph: {
-    title: 'How to turn a PDF into flashcards in minutes',
-    description: 'Learn how to turn a readable PDF into flashcards and quizzes, then verify each card against your course.',
-    url: 'https://www.cramdesk.com/blog/how-to-turn-pdf-into-flashcards',
-  },
-  alternates: {
-    canonical: 'https://www.cramdesk.com/blog/how-to-turn-pdf-into-flashcards',
-  },
+  title, description, alternates: { canonical: url },
+  openGraph: { type: 'article', title, description, url, locale: 'en_US', modifiedTime: guidesUpdated, images: ['/og-image.png'] },
+  twitter: { card: 'summary_large_image', title, description, images: ['/og-image.png'] },
 }
 
-const faqs = [
-  {
-    question: 'Can I use any PDF format?',
-    answer: 'Use a PDF with selectable text. Image-only scans need OCR before CramDesk can analyze their contents.',
-  },
-  {
-    question: 'Do I need to clean the PDF first?',
-    answer: 'If the PDF is readable (not scanned), no. For scans, use OCR first to improve accuracy.',
-  },
-  {
-    question: 'Can I export the flashcards?',
-    answer: 'You can study in-app, replay quizzes, and export CSV if needed.',
-  },
+const sections = [
+  { title: 'Start with one readable chapter', body: <>
+    <p>Try selecting a sentence in the PDF and pasting it into a blank note. If the words disappear or come out in the wrong order, use a text export or run optical character recognition on the scan first.</p>
+    <p className="mt-3">Choose a PDF up to 20 MB. If you are new to CramDesk, create an account to start the seven-day trial without a credit card. Check the page cost before confirming your import.</p>
+  </> },
+  { title: 'Open Flashcards inside the document', body: <>
+    <p>Open Documents, choose My PDFs and select your chapter. Check the study notes against the original. Open Flashcards, choose a small set and review the cost before you generate it. For your first pass, aim for five questions about concepts you often confuse.</p>
+    <blockquote className="mt-5 border-s-2 border-[var(--cd-brand)] ps-5 italic">“A straight line has equation y = 2x + 3. What does 2 tell you?”</blockquote>
+    <details className="mt-2"><summary className="min-h-11 cursor-pointer py-2 font-semibold text-[var(--cd-brand-hover)]">Reveal the example answer</summary>
+      <p>When x increases by one, y increases by two. Check it with two points. At x = 0, y = 3. At x = 1, y = 5. The difference is two.</p>
+    </details>
+  </> },
+  { title: 'Investigate the first card you miss', body: 'If you answered “the starting height”, go back to the graph in the PDF. Select its page in the CramDesk toolbar. In the tutor panel, choose Voice or Text and ask “Why does the graph cross the vertical axis at three?” Check the explanation against the graph.' },
+  { title: 'Use your deck as a quiz', body: 'With at least four distinct answers, you can practise a quiz from your cards without spending more pages. If the answers are too similar, keep practising with the deck. To come back tomorrow, open Flashcards in the main menu and choose the document.' },
 ]
 
-const steps = [
-  {
-    title: 'Upload your PDF',
-    desc: 'Choose a PDF with selectable text. Check the extracted content carefully if your course has columns or tables.',
-  },
-  {
-    title: 'Generate flashcards & quizzes',
-    desc: 'AI extracts key terms, definitions, and creates recall questions automatically.',
-  },
-  {
-    title: 'Review & iterate',
-    desc: 'Review the generated answers against your course, replay a quiz, and export your cards as CSV if needed.',
-  },
-]
-
-const tips = [
-  'Chunk large PDFs by chapter to stay focused and get faster results.',
-  'Check each generated answer against the quoted passage from the PDF.',
-  'Use quiz mode to find concepts you need to review again.',
-]
-
-export default function HowToPdfFlashcardsPage() {
-  return (
-    <>
-      <WebPageJsonLd
-        title="How to turn a PDF into flashcards in minutes"
-        description="Step-by-step guide to create flashcards and quizzes from a PDF with selectable text."
-        url="https://www.cramdesk.com/blog/how-to-turn-pdf-into-flashcards"
-      />
-      <ArticleJsonLd
-        headline="How to turn a PDF into flashcards in minutes"
-        description="Step-by-step guide to create flashcards and quizzes from a PDF with selectable text."
-        authorName="CramDesk Team"
-        url="https://www.cramdesk.com/blog/how-to-turn-pdf-into-flashcards"
-        image="https://www.cramdesk.com/og-image.png"
-        keywords={['pdf to flashcards', 'ai flashcards', 'quiz from pdf']}
-      />
-      <FAQJsonLd faqs={faqs} />
-
-      <LocalePreference locale="en" />
-      <StudyArticle locale="en" title="How to turn a PDF into flashcards"
-        lead="Start with a chapter you can read in one sitting. By the end of this guide, you’ll have a small deck of questions you can check against your own notes."
-        sections={steps.map(step => ({ title: step.title, body: step.desc }))}
-        takeaway={<ul className="list-disc space-y-2 ps-4">{tips.map(tip => <li key={tip}>{tip}</li>)}</ul>}
-        related={{ title: 'Compare five Quizlet alternatives', href: '/blog/best-quizlet-alternatives-2025' }}>
-        <h2 className="font-editorial mt-10 text-3xl">Common questions</h2>
-        {faqs.map(faq => <details className="border-b border-[var(--cd-line)] py-4" key={faq.question}>
-          <summary className="cursor-pointer py-3 font-semibold">{faq.question}</summary>
-          <p className="leading-7">{faq.answer}</p>
-        </details>)}
-      </StudyArticle>
-    </>
-  )
+export default function PdfFlashcards() {
+  return <>
+    <LocalePreference locale="en" />
+    <ArticleJsonLd headline={title} description={description} authorName="CramDesk" authorType="Organization" dateModified={guidesUpdated} url={url} image="https://www.cramdesk.com/og-image.png" />
+    <StudyArticle source="pdf-flashcards" locale="en" title={title}
+      lead="Take one page of maths notes and try a question about a line on a graph. You’ll see how to get from a PDF to a small practice deck, then use a wrong answer to decide what to study next."
+      sections={sections} takeaway="Before you add more cards, explain one answer without looking at the PDF. If you need a hint, open the original example and try it with different numbers."
+      related={{ title: 'Compare three AI flashcard generators for PDFs', href: generatorsPath }} />
+  </>
 }

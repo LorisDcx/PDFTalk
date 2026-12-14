@@ -1,5 +1,6 @@
 'use client'
 
+import { signupLink, type SignupSource } from '@/lib/signup-attribution'
 import { authHref } from '@/lib/auth-navigation'
 
 import { useCallback, useState } from 'react'
@@ -17,8 +18,8 @@ import type { StudyPdfLocale } from '@/lib/study-pdf-locales'
 const MAX_SIZE = 20 * 1024 * 1024 // 20MB
 
 const uploadCopy: Record<StudyPdfLocale, { drop: string; chooseHint: string; choose: string; limit: string; preparing: string; prepare: string; added: string; signup: string }> = {
-  fr: { drop: 'Glisse ton PDF ici', chooseHint: 'ou choisis un fichier sur ton appareil', choose: 'Choisir un PDF', limit: 'PDF avec texte sélectionnable', preparing: 'Préparation du PDF…', prepare: 'Préparer ma révision', added: 'Le document sera ajouté à ton espace.', signup: 'Crée ton compte pour lancer l’analyse.' },
-  en: { drop: 'Drop your PDF here', chooseHint: 'or choose a file from your device', choose: 'Choose a PDF', limit: 'PDF with selectable text', preparing: 'Preparing your PDF…', prepare: 'Prepare my study session', added: 'The document will be added to your workspace.', signup: 'Create an account to start the analysis.' },
+  fr: { drop: 'Glisse ton PDF ici', chooseHint: 'ou choisis un fichier sur ton appareil', choose: 'Choisir un PDF', limit: 'PDF avec texte sélectionnable', preparing: 'Préparation du PDF…', prepare: 'Continuer avec ce PDF', added: 'Le document sera ajouté à ton espace.', signup: 'Crée ton compte, puis confirme l’import de ton fichier.' },
+  en: { drop: 'Drop your PDF here', chooseHint: 'or choose a file from your device', choose: 'Choose a PDF', limit: 'PDF with selectable text', preparing: 'Preparing your PDF…', prepare: 'Continue with this PDF', added: 'The document will be added to your workspace.', signup: 'Create an account, then confirm the import.' },
   es: { drop: 'Arrastra tu PDF aquí', chooseHint: 'o elige un archivo de tu dispositivo', choose: 'Elegir un PDF', limit: 'PDF con texto seleccionable', preparing: 'Preparando el PDF…', prepare: 'Preparar mi repaso', added: 'El documento se añadirá a tu espacio.', signup: 'Crea una cuenta para iniciar el análisis.' },
   de: { drop: 'Zieh dein PDF hierher', chooseHint: 'oder wähle eine Datei auf deinem Gerät', choose: 'PDF auswählen', limit: 'PDF mit auswählbarem Text', preparing: 'PDF wird vorbereitet…', prepare: 'Lerneinheit vorbereiten', added: 'Das Dokument wird deinem Bereich hinzugefügt.', signup: 'Erstelle ein Konto, um die Analyse zu starten.' },
   it: { drop: 'Trascina qui il tuo PDF', chooseHint: 'oppure scegli un file dal dispositivo', choose: 'Scegli un PDF', limit: 'PDF con testo selezionabile', preparing: 'Preparazione del PDF…', prepare: 'Prepara il ripasso', added: 'Il documento verrà aggiunto al tuo spazio.', signup: 'Crea un account per avviare l’analisi.' },
@@ -28,7 +29,7 @@ const uploadCopy: Record<StudyPdfLocale, { drop: string; chooseHint: string; cho
   ar: { drop: 'اسحب ملف PDF إلى هنا', chooseHint: 'أو اختر ملفًا من جهازك', choose: 'اختر ملف PDF', limit: 'ملف PDF بنص قابل للتحديد', preparing: 'جارٍ تجهيز الملف…', prepare: 'جهّز مراجعتي', added: 'سيُضاف المستند إلى مساحة دراستك.', signup: 'أنشئ حسابًا لبدء التحليل.' },
 }
 
-export function DemoUpload({ locale = 'fr' }: { locale?: StudyPdfLocale }) {
+export function DemoUpload({ locale = 'fr', source, placement }: { locale?: StudyPdfLocale; source?: SignupSource; placement?: string }) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [isPreparing, setIsPreparing] = useState(false)
   const router = useRouter()
@@ -51,6 +52,10 @@ export function DemoUpload({ locale = 'fr' }: { locale?: StudyPdfLocale }) {
       return
     }
 
+    if (acceptedFiles[0]?.size === 0) {
+      toast({ title: t('invalidFile'), description: t('pdfInvalid'), variant: 'destructive' })
+      return
+    }
     if (acceptedFiles.length > 0) {
       setSelectedFile(acceptedFiles[0])
     }
@@ -73,7 +78,7 @@ export function DemoUpload({ locale = 'fr' }: { locale?: StudyPdfLocale }) {
     const fileInfo = {
       name: selectedFile.name,
       size: selectedFile.size,
-      type: selectedFile.type,
+      type: 'application/pdf',
       lastModified: selectedFile.lastModified,
     }
     try {
@@ -83,7 +88,7 @@ export function DemoUpload({ locale = 'fr' }: { locale?: StudyPdfLocale }) {
         sessionStorage.setItem('processPendingDocument', 'true')
         router.push('/dashboard')
       } else {
-        router.push(authHref('/signup?demo=true', locale))
+        router.push(source && placement ? signupLink(locale, source, placement, true) : authHref('/signup?demo=true', locale))
       }
     } catch {
       toast({ title: t('uploadError'), description: t('unexpectedError'), variant: 'destructive' })
