@@ -179,7 +179,7 @@ export function Navbar({ publicLocale }: { publicLocale?: StudyPdfLocale } = {})
   const cardsHref = freeFlashcardsPath(locale)
   const medicalHref = medicalFlashcardsPath(locale)
   const studyLinks: HeaderLink[] = [
-    { href: `${home}#course`, label: workspaceLabels[locale].create },
+    { href: '/apprendre', label: workspaceLabels[locale].create },
     { href: `${home}${locale === 'fr' ? '#produit' : '#studio'}`, label: labels.studio },
     { href: blogIndexPath(locale), label: labels.guides },
     { href: `${home}#pricing`, label: c.pricing },
